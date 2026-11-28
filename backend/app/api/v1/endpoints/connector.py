@@ -95,6 +95,22 @@ async def connector_status(
         )
     ).scalars().all()
     adapter = _load_adapter()
+
+    # For a court case nobody linked yet, the likeliest LexFlow case (by parties and title),
+    # so linking is one click instead of a search through every case.
+    from app.services.case_suggestion import case_suggestion_service
+
+    suggestions: Dict[int, Any] = {}
+    for link in links:
+        if link.case_id:
+            continue
+        hint = " ".join(filter(None, [link.title, " ".join(
+            str(p.get("name", "")) for p in ((link.details or {}).get("parties") or []) if isinstance(p, dict)
+        )]))
+        suggestion = await case_suggestion_service.suggest_case(db, search_text=hint, org_id=org_id) if hint else None
+        if suggestion:
+            suggestions[link.id] = {"case_id": suggestion.case_id, "title": suggestion.case_title,
+                                    "confidence": suggestion.confidence}
     return {
         "enabled": settings.NETLAW_CONNECTOR_ENABLED,
         "adapter": {"version": adapter.get("version"), "verified": bool(adapter.get("verified"))},
@@ -109,6 +125,7 @@ async def connector_status(
             {
                 "id": link.id, "case_number": link.case_number, "court": link.court, "title": link.title,
                 "case_id": link.case_id, "source": link.source, "last_synced_at": link.last_synced_at,
+                "suggested_case": suggestions.get(link.id),
             }
             for link in links
         ],

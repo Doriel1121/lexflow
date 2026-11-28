@@ -829,3 +829,50 @@ async def download_bundle_volume(
         raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="Download requires object storage")
     return {"download_url": url, "filename": artifact.filename, "size_bytes": artifact.size_bytes,
             "expires_in": settings.SIGNED_URL_TTL_SECONDS}
+
+
+# ── Dashboard: filings that wait for a person ──────────────────────────────
+
+_ATTENTION_STATUSES = {
+    WFStatus.PENDING_HUMAN_REVIEW.value: "review",
+    WFStatus.IN_HUMAN_REVIEW.value: "review",
+    WFStatus.REVISION_REQUESTED.value: "review",
+    WFStatus.READY_FOR_COURT_SUBMISSION.value: "file",
+    WFStatus.AI_DRAFT_FAILED.value: "failed",
+    WFStatus.ASSEMBLY_FAILED.value: "failed",
+    WFStatus.INGESTION_FAILED.value: "failed",
+}
+
+
+@router.get("/attention/workflows")
+async def workflows_needing_attention(
+    db: AsyncSession = Depends(get_db),
+    current_user: DBUser = Depends(RoleChecker(list(UserRole))),
+    org_id: int | None = Depends(get_current_org),
+):
+    """Responses waiting for the lawyer: a draft to approve, a package ready to file in
+    נט המשפט, or a step that failed. Newest activity first."""
+    from app.db.models.case import Case
+    from app.db.models.legal_workflow import LegalWorkflow as LegalWorkflowModel
+
+    organization_id = _require_org(org_id)
+    rows = (
+        await db.execute(
+            select(LegalWorkflowModel, Case.title)
+            .join(Case, Case.id == LegalWorkflowModel.case_id)
+            .where(
+                LegalWorkflowModel.organization_id == organization_id,
+                LegalWorkflowModel.status.in_(list(_ATTENTION_STATUSES)),
+            )
+            .order_by(LegalWorkflowModel.updated_at.desc())
+            .limit(20)
+        )
+    ).all()
+    return [
+        {
+            "id": wf.id, "case_id": wf.case_id, "case_title": case_title, "status": wf.status,
+            "action": _ATTENTION_STATUSES.get(wf.status), "response_type": (wf.metadata_json or {}).get("response_type"),
+            "case_number": (wf.metadata_json or {}).get("case_number"), "updated_at": wf.updated_at,
+        }
+        for wf, case_title in rows
+    ]

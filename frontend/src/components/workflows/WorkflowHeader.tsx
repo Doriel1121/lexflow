@@ -56,8 +56,18 @@ export function WorkflowHeader({ workflow, onStart, onCancel, loading }: Props) 
     <div className="flex items-start justify-between gap-4 pb-4 border-b border-slate-200">
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-3 flex-wrap">
-          <h1 className="text-xl font-semibold text-slate-900 truncate">
-            {t("workflows.headerTitle")}
+          <h1 className="text-xl font-serif font-bold text-slate-900 truncate" dir="auto">
+            {/* What is being filed, in which court case: "תגובה לבקשה · ת"א 34567-08-26". */}
+            {workflow.metadata?.response_type
+              ? [
+                  t(`workflows.responseTypes.${workflow.metadata.response_type}`, {
+                    defaultValue: String(workflow.metadata.response_type),
+                  }),
+                  workflow.metadata.case_number,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
+              : t("workflows.headerTitle")}
           </h1>
           <span
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${statusColor}`}
@@ -70,11 +80,6 @@ export function WorkflowHeader({ workflow, onStart, onCancel, loading }: Props) 
         </div>
         <p className="mt-1 text-sm text-slate-600">
           {t("workflows.headerSubtitle", { id: workflow.id, caseId: workflow.case_id })}
-          {workflow.current_step_key && (
-            <span className="ms-2 font-mono text-xs text-slate-600" dir="ltr">
-              [{workflow.current_step_key}]
-            </span>
-          )}
         </p>
       </div>
 
@@ -85,7 +90,7 @@ export function WorkflowHeader({ workflow, onStart, onCancel, loading }: Props) 
             type="button"
             onClick={onStart}
             disabled={loading}
-            className="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            className="px-4 py-2 rounded-lg bg-primary-800 text-white text-sm font-medium hover:bg-primary-900 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             {loading ? t("workflows.starting") : t("workflows.start")}
           </button>

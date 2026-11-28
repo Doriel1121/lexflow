@@ -14,19 +14,41 @@
     "service_worker": "src/background.js",
     "type": "module"
   },
-  "permissions": ["storage", "alarms", "downloads"],
+  "permissions": [
+    "storage",
+    "alarms",
+    "downloads"
+  ],
   "host_permissions": [
-    "https://*.court.gov.il/*"
+    "https://*.court.gov.il/*",
+    "http://localhost:8000/*",
+    "https://api.lexflow.co.il/*"
   ],
   "optional_host_permissions": [
-    "http://localhost:8000/*",
     "https://*/*"
   ],
   "content_scripts": [
     {
-      "matches": ["https://*.court.gov.il/*"],
-      "js": ["src/adapter-engine.js", "src/content.js"],
-      "css": ["src/panel.css"],
+      "matches": [
+        "https://*.court.gov.il/*"
+      ],
+      "js": [
+        "src/adapter-engine.js",
+        "src/content.js"
+      ],
+      "css": [
+        "src/panel.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "http://localhost:5173/*",
+        "https://app.lexflow.co.il/*"
+      ],
+      "js": [
+        "src/lexflow-bridge.js"
+      ],
       "run_at": "document_idle"
     }
   ]

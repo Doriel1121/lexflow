@@ -145,7 +145,7 @@ export function BundleAssemblyPanel({ workflow, bundle, onBundleUpdated }: Props
             type="button"
             onClick={handleAssemble}
             disabled={loading}
-            className="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 disabled:opacity-50 transition-colors"
+            className="px-4 py-2 rounded-lg bg-primary-800 text-white text-sm font-medium hover:bg-primary-900 disabled:opacity-50 transition-colors"
           >
             {loading
               ? t("workflows.starting")

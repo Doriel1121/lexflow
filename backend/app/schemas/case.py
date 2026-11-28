@@ -69,9 +69,23 @@ class CaseListItem(BaseModel):
     class Config:
         from_attributes = True
 
+class CourtCaseInfo(BaseModel):
+    """A court case number linked to this case, with what the court system shows for it."""
+    id: int
+    case_number: str
+    court: Optional[str] = None
+    title: Optional[str] = None
+    judge: Optional[str] = None
+    status: Optional[str] = None
+    source: Optional[str] = None
+    last_synced_at: Optional[datetime] = None
+
+
 class Case(CaseBase):
     id: int
     client_id: Optional[int] = None
+    client_name: Optional[str] = None
+    court_cases: List[CourtCaseInfo] = []
     created_by_user_id: int
     assigned_lawyer_id: Optional[int] = None
     assigned_lawyer_name: Optional[str] = None

@@ -6,6 +6,14 @@
 
 const DEFAULTS = { apiBase: "http://localhost:8000", token: null, adapter: null, captureMode: false, captures: [] };
 
+// One-click connect: which LexFlow API belongs to which LexFlow app origin. The extension
+// decides the API from the page's origin — a page can never point the token (or the court
+// documents synced later) at another server. Keep in step with the manifest's bridge matches.
+const APP_TO_API = {
+  "http://localhost:5173": "http://localhost:8000",
+  "https://app.lexflow.co.il": "https://api.lexflow.co.il",
+};
+
 async function settings() {
   return { ...DEFAULTS, ...(await chrome.storage.local.get(Object.keys(DEFAULTS))) };
 }
@@ -38,11 +46,20 @@ async function refreshAdapter() {
   }
 }
 
+// The browser's name for the device list in LexFlow ("Edge · Connector"). Chromium lists its
+// brands in random order with a decoy entry ("Not?A_Brand"), so pick the known ones by name.
+function browserName() {
+  const brands = (navigator.userAgentData?.brands || []).map((b) => b.brand);
+  const known = ["Microsoft Edge", "Google Chrome", "Brave", "Opera", "Vivaldi"].find((name) => brands.includes(name));
+  if (known) return known.replace(/^(Microsoft|Google) /, "");
+  return /\bEdg\//.test(navigator.userAgent) ? "Edge" : "Chrome";
+}
+
 async function pair(apiBase, code) {
   const response = await fetch(`${apiBase}/v1/connector/netlaw/pair`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ code, device_label: `${navigator.userAgentData?.brands?.[0]?.brand || "Browser"} · Connector` }),
+    body: JSON.stringify({ code, device_label: `${browserName()} · Connector` }),
   });
   if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || "pairing failed");
   const { token } = await response.json();
@@ -90,6 +107,12 @@ const handlers = {
     return { paired: !!s.token, apiBase: s.apiBase, adapter, captureMode: s.captureMode, captures: s.captures.length };
   },
   pair: ({ apiBase, code }) => pair(apiBase, code),
+  async "pair-from-app"({ code }, sender) {
+    const origin = sender && (sender.origin || (sender.url && new URL(sender.url).origin));
+    const apiBase = APP_TO_API[origin];
+    if (!apiBase || sender.id !== chrome.runtime.id) throw new Error("not a LexFlow page");
+    return pair(apiBase, String(code).trim().toUpperCase());
+  },
   async unpair() {
     await chrome.storage.local.set({ token: null, adapter: null });
     return { paired: false };
@@ -134,10 +157,10 @@ const handlers = {
   },
 };
 
-chrome.runtime.onMessage.addListener((message, _sender, reply) => {
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
   const handler = handlers[message && message.type];
   if (!handler) return false;
-  Promise.resolve(handler(message))
+  Promise.resolve(handler(message, sender))
     .then(reply)
     .catch((error) => reply({ error: String(error && error.message || error) }));
   return true; // async reply

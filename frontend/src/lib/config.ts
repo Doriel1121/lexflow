@@ -23,3 +23,14 @@ export function getWsBaseUrl(): string {
     secure ? "wss://" : "ws://",
   );
 }
+
+/**
+ * Store pages of the LexFlow Connector (Net HaMishpat) extension. Unset until it is
+ * published — Settings then says the install link comes from the LexFlow team. Edge can
+ * also install from the Chrome Web Store, so it falls back to the Chrome link.
+ */
+const chromeStoreUrl = (import.meta.env.VITE_CONNECTOR_CHROME_URL ?? "").trim();
+export const CONNECTOR_STORE_URLS = {
+  chrome: chromeStoreUrl,
+  edge: (import.meta.env.VITE_CONNECTOR_EDGE_URL ?? "").trim() || chromeStoreUrl,
+};

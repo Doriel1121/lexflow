@@ -6,6 +6,7 @@ import { WorkloadChart } from '../../components/dashboard/WorkloadChart';
 import { DeadlineHealthWidget } from '../../components/dashboard/DeadlineHealthWidget';
 import { AiHealthWidget } from '../../components/dashboard/AiHealthWidget';
 import { RecentDocs } from '../../components/dashboard/RecentDocs';
+import { AttentionToday } from '../../components/dashboard/AttentionToday';
 import { useAuth } from '../../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -40,7 +41,7 @@ export default function Dashboard() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-3xl font-serif font-bold text-slate-800 tracking-tight">
-            {firstName ? `${t(greetingKey)}, ${firstName}` : t(greetingKey)} <span aria-hidden="true">👋</span>
+            {firstName ? `${t(greetingKey)}, ${firstName}` : t(greetingKey)}
           </h1>
           <p className="text-sm text-slate-600 mt-0.5" dir={i18n.dir()}>
             {formatDate(new Date(), { weekday: 'long', month: 'long', day: 'numeric' })}
@@ -48,24 +49,11 @@ export default function Dashboard() {
         </div>
       </div>
 
+      {/* First: what needs the lawyer today */}
+      <AttentionToday />
+
       {/* Stats — org admin gets the enhanced version */}
       {isOrgAdmin ? <OrgAdminOverview /> : <OverviewCards />}
-
-      {/* Org Admin Analytics Section */}
-      {isOrgAdmin && (
-        <>
-          {/* Employee Performance Table — full width */}
-          <EmployeeTable />
-
-          <AiHealthWidget />
-
-          {/* Workload + Deadline Health — side by side */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <WorkloadChart />
-            <DeadlineHealthWidget />
-          </div>
-        </>
-      )}
 
       {/* Two-column content */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -103,6 +91,18 @@ export default function Dashboard() {
           </div>
         </div>
       </div>
+
+      {/* The firm's management view: team, workload, deadline health, processing */}
+      {isOrgAdmin && (
+        <>
+          <EmployeeTable />
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <WorkloadChart />
+            <DeadlineHealthWidget />
+          </div>
+          <AiHealthWidget />
+        </>
+      )}
     </div>
   );
 }

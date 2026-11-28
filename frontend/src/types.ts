@@ -29,6 +29,19 @@ export interface Case {
   documents?: Document[];
   documents_count?: number;
   notes_count?: number;
+  /** Court case numbers linked to this case, with what the court system shows for each. */
+  court_cases?: CourtCaseInfo[];
+}
+
+export interface CourtCaseInfo {
+  id: number;
+  case_number: string;
+  court?: string | null;
+  title?: string | null;
+  judge?: string | null;
+  status?: string | null;
+  source?: string | null;
+  last_synced_at?: string | null;
 }
 
 export interface CaseNote {

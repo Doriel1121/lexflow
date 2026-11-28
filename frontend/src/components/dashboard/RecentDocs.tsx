@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FileText } from "lucide-react";
 import api from "../../services/api";
+import { documentName } from "../intake/intakeText";
 
 interface Document {
   id: number;
@@ -109,13 +110,13 @@ export function RecentDocs() {
                       <div className="p-1.5 bg-slate-100 rounded-lg text-slate-500 shrink-0">
                         <FileText className="h-3.5 w-3.5" />
                       </div>
-                      <span className="font-medium text-slate-700 truncate max-w-[180px] group-hover:text-blue-600 transition-colors">
-                        {doc.filename}
+                      <span className="font-medium text-slate-700 truncate max-w-[220px] group-hover:text-primary-800 transition-colors" dir="auto" title={doc.filename}>
+                        {documentName(doc.filename) || doc.filename}
                       </span>
                     </div>
                   </td>
                   <td className="px-5 py-3.5 text-slate-500 text-xs">
-                    {t("dashboardPage.caseNumber", { id: doc.case_id })}
+                    {doc.case_id ? t("dashboardPage.caseNumber", { id: doc.case_id }) : t("documentList.noCase")}
                   </td>
                   <td className="px-5 py-3.5 text-slate-500 text-xs">
                     {formatDate(doc.created_at)}

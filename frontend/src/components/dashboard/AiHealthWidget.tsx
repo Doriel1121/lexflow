@@ -81,15 +81,18 @@ export function AiHealthWidget() {
       </div>
 
       {needsAttention && data.recent_errors.length > 0 && (
-        <div className="border-t border-slate-100 pt-3">
-          <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">
-            {t('aiHealth.recentErrors')}
-          </p>
-          <ul className="space-y-1.5 max-h-28 overflow-y-auto">
+        // Which documents could not be read, in plain words; the technical reason is in a
+        // collapsed list for whoever supports the firm (it means nothing to a lawyer).
+        <details className="border-t border-slate-100 pt-3 group">
+          <summary className="cursor-pointer list-none text-sm text-slate-700 marker:hidden">
+            <span className="font-medium">{t('aiHealth.unreadDocuments', { count: new Set(data.recent_errors.map((e) => e.filename)).size })}</span>
+            <span className="ms-2 text-xs text-primary-800 underline-offset-2 group-open:hidden hover:underline">{t('aiHealth.showDetails')}</span>
+          </summary>
+          <ul className="mt-2 space-y-1.5 max-h-28 overflow-y-auto">
             {data.recent_errors.map((err, i) => (
               <li key={i} className="text-xs text-slate-600 flex gap-2">
                 <AlertTriangle className="h-3.5 w-3.5 text-amber-500 shrink-0 mt-0.5" />
-                <span>
+                <span dir="auto">
                   <span className="font-medium">{err.filename}</span>
                   {' — '}
                   {err.stage}: {err.message}
@@ -97,7 +100,7 @@ export function AiHealthWidget() {
               </li>
             ))}
           </ul>
-        </div>
+        </details>
       )}
     </div>
   );

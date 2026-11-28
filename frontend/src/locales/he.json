@@ -27,7 +27,7 @@
         "cases": "תיקים",
         "clients": "לקוחות",
         "documents": "מסמכים",
-        "emailIntake": "קבלת דואר",
+        "emailIntake": "דואר נכנס",
         "search": "חיפוש",
         "collections": "אוספים",
         "team": "צוות",
@@ -91,7 +91,11 @@
         "errors7d": "שגיאות (7 ימים)",
         "chunkedDocs": "{{count}} רב-חלקי",
         "embedFailRate": "{{rate}}% כשלי embedding",
-        "recentErrors": "שגיאות אחרונות"
+        "recentErrors": "שגיאות אחרונות",
+        "unreadDocuments_one": "מסמך אחד לא נקרא במלואו",
+        "unreadDocuments_other": "{{count}} מסמכים לא נקראו במלואם",
+        "showDetails": "פרטים טכניים",
+        "unreadDocuments_two": "שני מסמכים לא נקראו במלואם"
     },
     "stats": {
         "activeCases": "תיקים פעילים",
@@ -490,7 +494,11 @@
         "noteTimestamp": "{{date}} בשעה {{time}}",
         "markComplete": "סימון כהושלם",
         "deleteDeadline": "מחיקת מועד",
-        "israelTime": "שעון ישראל"
+        "israelTime": "שעון ישראל",
+        "judge": "שופט/ת: {{name}}",
+        "syncedAt": "עודכן מנט המשפט {{time}}",
+        "nextDeadline": "המועד הקרוב",
+        "noUpcoming": "אין מועדים קרובים"
     },
     "Users": {
         "title": "משתמשים ותפקידים",
@@ -626,7 +634,8 @@
             "filename": "שם הקובץ",
             "status": "סטטוס",
             "uploaded": "הועלה",
-            "case": "תיק"
+            "case": "תיק",
+            "tags": "תגיות"
         },
         "deleteConfirm": "האם אתה בטוח שברצונך למחוק מסמך זה?",
         "noCase": "ללא תיק",
@@ -982,7 +991,7 @@
         "actionRequired": "נדרשת פעולה",
         "actionRequiredDesc": "בהמתנה לסקירה שלך",
         "openCases": "תיקים פתוחים",
-        "overdue": "חולפים",
+        "overdue": "באיחור",
         "dueIn7Days": "יעד בעוד 7 ימים",
         "unassigned": "לא משוייכים",
         "compliance": "נענו",
@@ -1019,8 +1028,8 @@
         "daysAgo_other": "לפני {{count}} ימים"
     },
     "emailIntake": {
-        "title": "מרכז קליטה בינה מלאכותית",
-        "subtitle": "דוא״ל → עיבוד בינה מלאכותית → פריטים פעולה מובנים",
+        "title": "דואר נכנס",
+        "subtitle": "מסמכים שהגיעו בדוא״ל ומנט המשפט — לבדיקה, אישור וניתוב לתיק",
         "all": "הכל",
         "needsReview": "דורש בדיקה",
         "requiresAction": "דורש פעולה",
@@ -1054,7 +1063,11 @@
         "urgentCount_one": "פריט דחוף אחד",
         "urgentCount_two": "שני פריטים דחופים",
         "urgentCount_other": "{{count}} דחופים",
-        "showFilters": "הצגת מסננים"
+        "showFilters": "הצגת מסננים",
+        "forwardTo": "כתובת להעברת דואר:",
+        "copy": "העתקה",
+        "copied": "הועתק",
+        "copyAddress": "העתקת הכתובת"
     },
     "emailClient": {
         "loginRequired": "אנא התחבר ל-Google כדי להסתנכרן עם דוא״ל",
@@ -1371,7 +1384,9 @@
         "startDrafting": "התחלת ניסוח",
         "responseStarted": "הניסוח התחיל",
         "responseFailed": "לא ניתן להתחיל את התגובה",
-        "pastDate": "תאריך שחלף"
+        "pastDate": "תאריך שחלף",
+        "fromCourt": "מבית המשפט",
+        "checkDate": "כדאי לוודא מול המסמך"
     },
     "workflows": {
         "sectionTitle": "תהליכי תגובה",
@@ -1896,6 +1911,63 @@
         "linkTo": "קישור {{number}} לתיק",
         "notLinked": "לא מקושר",
         "linked": "התיק קושר",
-        "linkFailed": "לא ניתן לקשר את התיק"
+        "linkFailed": "לא ניתן לקשר את התיק",
+        "statusConnected": "מחובר",
+        "statusNotConnected": "לא מחובר",
+        "connected": "הדפדפן הזה מחובר לנט המשפט דרך LexFlow.",
+        "readyToConnect": "התוסף מותקן. לחיצה אחת והדפדפן הזה מחובר.",
+        "connectBrowser": "חיבור הדפדפן הזה",
+        "connecting": "מתחבר…",
+        "connectedToast": "הדפדפן חובר",
+        "connectFailed": "החיבור לא הושלם — נסו שוב או התחברו באמצעות קוד",
+        "notInstalled": "התוסף LexFlow Connector עדיין לא מותקן בדפדפן הזה.",
+        "installHint": "התקינו אותו ב-Chrome או ב-Edge ורעננו את העמוד — החיבור עצמו הוא לחיצה אחת.",
+        "withCode": "חיבור באמצעות קוד (דפדפן אחר או מחשב אחר)",
+        "needsLinking": "תיקי בית משפט שממתינים לקישור ({{count}})",
+        "allLinked": "כל תיקי בית המשפט מקושרים לתיקים ב-LexFlow.",
+        "linkSuggested": "קישור ל: {{title}}",
+        "linkedCases": "תיקים מקושרים ({{count}})",
+        "browsers": {
+            "chrome": "Chrome",
+            "edge": "Edge",
+            "firefox": "Firefox",
+            "safari": "Safari"
+        },
+        "install": {
+            "title": "התקינו את LexFlow Connector ב-{{browser}}",
+            "then": "ההתקנה לוקחת דקה. אחריה חזרו לכאן — החיבור הוא לחיצה אחת.",
+            "notPublished": "התוסף עוד לא זמין בחנות — צוות LexFlow ישלח לכם קישור התקנה. אחרי ההתקנה חזרו לכאן — החיבור הוא לחיצה אחת.",
+            "button": "התקנת התוסף",
+            "checkAgain": "התקנתי — בדיקה חוזרת",
+            "unsupportedTitle": "התוסף עוד לא זמין ב-{{browser}}",
+            "unsupportedText": "כדי לסנכרן תיקים מנט המשפט ולמלא טפסי הגשה, פתחו את LexFlow ב-Chrome או ב-Edge במחשב הזה.",
+            "mobileTitle": "החיבור לנט המשפט נעשה מהמחשב",
+            "mobileText": "התוסף פועל ב-Chrome או ב-Edge, במחשב שבו אתם עובדים בנט המשפט.",
+            "forwardMeanwhile": "בינתיים, הודעות מבית המשפט שתעבירו לכתובת הזו יגיעו לדואר הנכנס:"
+        }
+    },
+    "attention": {
+        "title": "מה דורש טיפול",
+        "deadlines": "מועדים קרובים",
+        "waiting": "ממתין לך",
+        "noDeadlines": "אין מועדים בשבועיים הקרובים.",
+        "nothingWaiting": "אין כרגע משימות שממתינות לך.",
+        "overdue": "באיחור",
+        "today": "היום",
+        "inDays_one": "מחר",
+        "inDays_other": "בעוד {{count}} ימים",
+        "toConfirm": "לאישור",
+        "readyToFile": "מוכן להגשה בנט המשפט",
+        "draftToApprove": "טיוטה ממתינה לאישורך",
+        "needsRetry": "שלב נכשל — דורש בדיקה",
+        "mailWaiting_one": "מסמך אחד ממתין לניתוב",
+        "mailWaiting_other": "{{count}} מסמכים ממתינים לניתוב",
+        "mailWaitingHint": "בדואר הנכנס — אישור וניתוב לתיק",
+        "inDays_two": "בעוד יומיים",
+        "mailWaiting_two": "שני מסמכים ממתינים לניתוב",
+        "datesToConfirm_one": "תאריך אחד שזוהה ממתין לאישור",
+        "datesToConfirm_two": "שני תאריכים שזוהו ממתינים לאישור",
+        "datesToConfirm_other": "{{count}} תאריכים שזוהו ממתינים לאישור",
+        "datesToConfirmHint": "AI זיהה אותם במסמכים — יופיעו ביומן אחרי אישור"
     }
 }

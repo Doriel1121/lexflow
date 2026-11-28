@@ -351,6 +351,8 @@ async def get_intake_item(
                     "description": d.description,
                     "days_until": _days_until(d.deadline_date),
                     "confidence": d.confidence_score,
+                    "status": d.status,
+                    "source": d.source,
                     "historical": _is_historical(d, doc),
                 }
                 for d in deadlines

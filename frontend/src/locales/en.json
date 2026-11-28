@@ -27,7 +27,7 @@
         "cases": "Cases",
         "clients": "Clients",
         "documents": "Documents",
-        "emailIntake": "Email Intake",
+        "emailIntake": "Intake",
         "search": "Search",
         "collections": "Collections",
         "team": "Team",
@@ -91,7 +91,10 @@
         "errors7d": "Errors (7d)",
         "chunkedDocs": "{{count}} multi-section",
         "embedFailRate": "{{rate}}% embed failures",
-        "recentErrors": "Recent pipeline errors"
+        "recentErrors": "Recent pipeline errors",
+        "unreadDocuments_one": "1 document could not be fully read",
+        "unreadDocuments_other": "{{count}} documents could not be fully read",
+        "showDetails": "Technical details"
     },
     "stats": {
         "activeCases": "Active Cases",
@@ -487,7 +490,11 @@
         "noteTimestamp": "{{date}} at {{time}}",
         "markComplete": "Mark as completed",
         "deleteDeadline": "Delete deadline",
-        "israelTime": "Israel time"
+        "israelTime": "Israel time",
+        "judge": "Judge: {{name}}",
+        "syncedAt": "updated from Net HaMishpat {{time}}",
+        "nextDeadline": "Next deadline",
+        "noUpcoming": "Nothing upcoming"
     },
     "Users": {
         "title": "Users & Roles",
@@ -623,7 +630,8 @@
             "filename": "Filename",
             "status": "Status",
             "uploaded": "Uploaded",
-            "case": "Case"
+            "case": "Case",
+            "tags": "Tags"
         },
         "deleteConfirm": "Are you sure you want to delete this document?",
         "noCase": "No Case",
@@ -1009,8 +1017,8 @@
         "daysAgo_other": "{{count}} days ago"
     },
     "emailIntake": {
-        "title": "AI Intake Center",
-        "subtitle": "Emails → AI Processing → Structured actionable items",
+        "title": "Intake",
+        "subtitle": "Documents that arrived by email and from Net HaMishpat — review, confirm and route to a case",
         "all": "All",
         "needsReview": "Needs Review",
         "requiresAction": "Requires Action",
@@ -1043,7 +1051,11 @@
         "approveFailed": "Failed to approve item",
         "urgentCount_one": "{{count}} urgent",
         "urgentCount_other": "{{count}} urgent",
-        "showFilters": "Show filters"
+        "showFilters": "Show filters",
+        "forwardTo": "Forward mail to:",
+        "copy": "Copy",
+        "copied": "Copied",
+        "copyAddress": "Copy the address"
     },
     "emailClient": {
         "loginRequired": "Please login with Google to sync emails",
@@ -1345,7 +1357,9 @@
         "startDrafting": "Start drafting",
         "responseStarted": "Drafting started",
         "responseFailed": "Could not start the response",
-        "pastDate": "Past date"
+        "pastDate": "Past date",
+        "fromCourt": "From the court",
+        "checkDate": "Check against the document"
     },
     "workflows": {
         "sectionTitle": "Response workflows",
@@ -1869,6 +1883,60 @@
         "linkTo": "Link {{number}} to a case",
         "notLinked": "Not linked",
         "linked": "Court case linked",
-        "linkFailed": "Could not link the court case"
+        "linkFailed": "Could not link the court case",
+        "statusConnected": "Connected",
+        "statusNotConnected": "Not connected",
+        "connected": "This browser is connected to Net HaMishpat through LexFlow.",
+        "readyToConnect": "The extension is installed. One click connects this browser.",
+        "connectBrowser": "Connect this browser",
+        "connecting": "Connecting…",
+        "connectedToast": "Browser connected",
+        "connectFailed": "Could not connect — try again or connect with a code",
+        "notInstalled": "The LexFlow Connector extension is not installed in this browser yet.",
+        "installHint": "Install it in Chrome or Edge and reload this page — connecting is then one click.",
+        "withCode": "Connect with a code (another browser or computer)",
+        "needsLinking": "Court cases waiting to be linked ({{count}})",
+        "allLinked": "Every court case is linked to a LexFlow case.",
+        "linkSuggested": "Link to: {{title}}",
+        "linkedCases": "Linked cases ({{count}})",
+        "browsers": {
+            "chrome": "Chrome",
+            "edge": "Edge",
+            "firefox": "Firefox",
+            "safari": "Safari"
+        },
+        "install": {
+            "title": "Install the LexFlow Connector in {{browser}}",
+            "then": "It takes a minute. Then come back here — connecting is one click.",
+            "notPublished": "The Connector isn't in the store yet — the LexFlow team will send you an install link. Then come back here — connecting is one click.",
+            "button": "Install the Connector",
+            "checkAgain": "I installed it — check again",
+            "unsupportedTitle": "The Connector isn't available for {{browser}} yet",
+            "unsupportedText": "To sync cases from Net HaMishpat and fill filing forms, open LexFlow in Chrome or Edge on this computer.",
+            "mobileTitle": "Connect Net HaMishpat from a computer",
+            "mobileText": "The Connector runs in Chrome or Edge, on the computer where you use Net HaMishpat.",
+            "forwardMeanwhile": "Meanwhile, court emails you forward to this address still reach Intake:"
+        }
+    },
+    "attention": {
+        "title": "What needs attention",
+        "deadlines": "Upcoming deadlines",
+        "waiting": "Waiting for you",
+        "noDeadlines": "No deadlines in the next two weeks.",
+        "nothingWaiting": "Nothing is waiting for you right now.",
+        "overdue": "Overdue",
+        "today": "Today",
+        "inDays_one": "Tomorrow",
+        "inDays_other": "In {{count}} days",
+        "toConfirm": "to confirm",
+        "readyToFile": "Ready to file in Net HaMishpat",
+        "draftToApprove": "Draft waiting for your approval",
+        "needsRetry": "A step failed — needs a look",
+        "mailWaiting_one": "1 document waiting to be routed",
+        "mailWaiting_other": "{{count}} documents waiting to be routed",
+        "mailWaitingHint": "In Intake — confirm and route to a case",
+        "datesToConfirm_one": "1 detected date waiting for confirmation",
+        "datesToConfirm_other": "{{count}} detected dates waiting for confirmation",
+        "datesToConfirmHint": "Found by AI in documents — they join the agenda once confirmed"
     }
 }

@@ -276,22 +276,13 @@ function DeadlineRow({
                 ? t("deadlines.daysOverdue", { count: Math.abs(d.days_until) })
                 : t("deadlines.daysLeft", { count: d.days_until })}
           </span>
-          {d.confidence != null && (
-            <div className="mt-1 flex items-center gap-1 justify-end">
-              <div className="w-12 h-1 bg-gray-200 rounded-full overflow-hidden">
-                <div
-                  className={cn(
-                    "h-full rounded-full",
-                    overdue ? "bg-red-400" : "bg-indigo-400",
-                  )}
-                  style={{ width: `${Math.round(d.confidence * 100)}%` }}
-                />
-              </div>
-              <span className="text-xs text-gray-600">
-                {Math.round(d.confidence * 100)}%
-              </span>
-            </div>
-          )}
+          {/* Plain words, not a percentage: where the date comes from, and a nudge to check it
+              against the document only when the reading is uncertain. */}
+          {d.source === "court" ? (
+            <p className="mt-1 text-xs font-semibold text-emerald-700">{t("intake.fromCourt")}</p>
+          ) : d.confidence != null && d.confidence < 0.6 ? (
+            <p className="mt-1 text-xs font-medium text-amber-700">{t("intake.checkDate")}</p>
+          ) : null}
         </div>
       </div>
       {suggested && onDecision && (
@@ -1049,7 +1040,7 @@ export function IntakeDetailPanel({ itemId, onConfirmed, onDismissed, onClose }:
                     disabled={submitting || !selectedCaseId}
                     title={!selectedCaseId ? t("intake.prepareNeedsCase") : undefined}
                     aria-expanded={prepareOpen}
-                    className="h-10 w-full px-4 bg-white border border-indigo-300 text-indigo-800 rounded-lg text-sm font-semibold hover:bg-indigo-50 transition-colors shadow-sm disabled:opacity-50"
+                    className="h-10 w-full px-4 bg-white border border-primary-300 text-primary-900 rounded-lg text-sm font-semibold hover:bg-primary-50 transition-colors shadow-sm disabled:opacity-50"
                   >
                     {t("intake.prepareResponse")}
                   </button>
@@ -1084,7 +1075,7 @@ export function IntakeDetailPanel({ itemId, onConfirmed, onDismissed, onClose }:
                         type="button"
                         onClick={handlePrepareResponse}
                         disabled={submitting}
-                        className="mt-3 h-9 w-full rounded-lg bg-indigo-600 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                        className="mt-3 h-9 w-full rounded-lg bg-primary-800 text-sm font-semibold text-white hover:bg-primary-900 disabled:opacity-50"
                       >
                         {t("intake.startDrafting")}
                       </button>
@@ -1105,7 +1096,7 @@ export function IntakeDetailPanel({ itemId, onConfirmed, onDismissed, onClose }:
                 type="button"
                 onClick={handleConfirm}
                 disabled={submitting || !selectedCaseId}
-                className="h-10 px-5 bg-indigo-600 text-white rounded-lg text-sm font-semibold hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-sm inline-flex items-center justify-center gap-2 whitespace-nowrap"
+                className="h-10 px-5 bg-primary-800 text-white rounded-lg text-sm font-semibold hover:bg-primary-900 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-sm inline-flex items-center justify-center gap-2 whitespace-nowrap"
               >
                 {submitting ? (
                   <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />

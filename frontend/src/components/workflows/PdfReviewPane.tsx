@@ -5,7 +5,7 @@
  */
 
 import { useTranslation } from "react-i18next";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 interface Props {
   sourceDocumentId: number | null;
@@ -26,6 +26,10 @@ export function PdfReviewPane({
   const [mode, setMode] = useState<"pdf" | "text">(
     documentUrl ? "pdf" : "text"
   );
+  // The preview link arrives after the first render: show the PDF as soon as it does.
+  useEffect(() => {
+    if (documentUrl) setMode("pdf");
+  }, [documentUrl]);
 
   if (!sourceDocumentId && !documentUrl && !ocrText) {
     return (
@@ -69,7 +73,7 @@ export function PdfReviewPane({
               onClick={() => setMode("pdf")}
               className={`px-2.5 py-1 rounded text-xs font-medium transition-colors ${
                 mode === "pdf"
-                  ? "bg-blue-600 text-white"
+                  ? "bg-primary-800 text-white"
                   : "text-slate-600 hover:bg-slate-200"
               }`}
             >
@@ -83,7 +87,7 @@ export function PdfReviewPane({
               onClick={() => setMode("text")}
               className={`px-2.5 py-1 rounded text-xs font-medium transition-colors ${
                 mode === "text"
-                  ? "bg-blue-600 text-white"
+                  ? "bg-primary-800 text-white"
                   : "text-slate-600 hover:bg-slate-200"
               }`}
             >

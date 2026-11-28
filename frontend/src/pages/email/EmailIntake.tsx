@@ -16,7 +16,6 @@ import {
   SlidersHorizontal,
   ArrowRight,
   FileCheck2,
-  ShieldCheck,
   Sparkles,
 } from "lucide-react";
 import { cn } from "../../lib/utils";
@@ -28,6 +27,7 @@ import {
 } from "../../services/intakeService";
 import { IntakeItemRow } from "../../components/intake/IntakeItemRow";
 import { IntakeDetailPanel } from "../../components/intake/IntakeDetailPanel";
+import { InboundAddress, useInboundAddress } from "../../components/intake/InboundAddress";
 import { useSnackbar } from "../../context/SnackbarContext";
 
 const TABS: {
@@ -115,48 +115,6 @@ function EmptyState({ onConnect }: { onConnect: () => void }) {
   );
 }
 
-function MetricCard({
-  label,
-  value,
-  icon: Icon,
-  tone,
-}: {
-  label: string;
-  value: number;
-  icon: React.ElementType;
-  tone: "blue" | "orange" | "emerald" | "slate";
-}) {
-  const toneClass = {
-    blue: "bg-blue-50 text-blue-700 border-blue-100",
-    orange: "bg-orange-50 text-orange-700 border-orange-100",
-    emerald: "bg-emerald-50 text-emerald-700 border-emerald-100",
-    slate: "bg-slate-50 text-slate-700 border-slate-100",
-  }[tone];
-
-  return (
-    <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm">
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            {label}
-          </p>
-          <p className="mt-1 text-2xl font-bold tabular-nums text-slate-900">
-            {value}
-          </p>
-        </div>
-        <div
-          className={cn(
-            "h-10 w-10 rounded-lg border flex items-center justify-center",
-            toneClass,
-          )}
-        >
-          <Icon className="h-5 w-5" />
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function Spinner({ className }: { className?: string }) {
   return (
     <svg
@@ -193,6 +151,7 @@ export default function EmailIntake() {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [showFilters, setShowFilters] = useState(true);
   const detailRef = useRef<HTMLElement>(null);
+  const inboundAddress = useInboundAddress();
 
   // Below xl the panels stack, so the chosen item's details open under the list:
   // bring them into view instead of leaving the click with no visible effect.
@@ -259,61 +218,24 @@ export default function EmailIntake() {
   const isReviewing = selectedId !== null;
 
   return (
-    <div className="h-full flex flex-col gap-5">
-      <header className="flex flex-col gap-5">
-        <div className="flex flex-col xl:flex-row xl:items-start justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-serif font-bold text-slate-800 tracking-tight">
-              {t("emailIntake.title")}
-            </h1>
-            <p className="text-sm text-slate-500 mt-1">
-              {t("emailIntake.subtitle")}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="hidden md:flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-medium text-blue-800">
-              <Sparkles className="h-4 w-4 shrink-0" />
-              {t("emailIntake.workflowHint")}
-            </div>
-            <button
-              onClick={() => load(true)}
-              disabled={refreshing}
-              className="bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 px-4 py-2 rounded-lg text-sm font-medium transition-colors flex items-center gap-2 shadow-sm disabled:opacity-60"
-            >
-              <RefreshCw
-                className={cn("w-4 h-4", refreshing && "animate-spin")}
-              />
-              {t("emailIntake.refresh")}
-            </button>
-          </div>
+    <div className="h-full flex flex-col gap-4">
+      <header className="flex flex-wrap items-end justify-between gap-3 shrink-0">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-serif font-bold text-slate-900 tracking-tight">
+            {t("emailIntake.title")}
+          </h1>
+          <p className="text-sm text-slate-600 mt-1">{t("emailIntake.subtitle")}</p>
         </div>
-
-        <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
-          <MetricCard
-            label={t("emailIntake.total")}
-            value={summary?.total ?? 0}
-            icon={Inbox}
-            tone="slate"
-          />
-          <MetricCard
-            label={t("emailIntake.needsReview")}
-            value={summary?.needs_review ?? 0}
-            icon={Clock}
-            tone="blue"
-          />
-          <MetricCard
-            label={t("emailIntake.requiresAction")}
-            value={summary?.requires_action ?? 0}
-            icon={AlertTriangle}
-            tone="orange"
-          />
-          <MetricCard
-            label={t("emailIntake.completed")}
-            value={summary?.completed ?? 0}
-            icon={ShieldCheck}
-            tone="emerald"
-          />
+        <div className="flex flex-wrap items-center gap-2">
+          {inboundAddress && <InboundAddress address={inboundAddress} className="hidden md:inline-flex" />}
+          <button
+            onClick={() => load(true)}
+            disabled={refreshing}
+            className="bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 px-3 py-2 rounded-lg text-sm font-medium transition-colors flex items-center gap-2 disabled:opacity-60"
+          >
+            <RefreshCw className={cn("w-4 h-4", refreshing && "animate-spin")} aria-hidden="true" />
+            {t("emailIntake.refresh")}
+          </button>
         </div>
       </header>
 

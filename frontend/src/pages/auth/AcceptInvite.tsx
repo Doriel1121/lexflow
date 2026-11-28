@@ -196,7 +196,7 @@ export default function AcceptInvite() {
             <button
               type="submit"
               disabled={loading || !password || !confirmPassword || !fullName || !acceptTerms}
-              className="w-full flex items-center justify-center gap-2 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-md shadow-indigo-600/20 mt-6"
+              className="w-full flex items-center justify-center gap-2 py-3 bg-primary-800 hover:bg-primary-900 text-white rounded-xl font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-md shadow-indigo-600/20 mt-6"
             >
               {loading ? (
                 <Loader2 className="h-5 w-5 animate-spin" />

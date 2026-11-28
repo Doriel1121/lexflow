@@ -311,3 +311,62 @@ async def test_exhibit_suggestions_match_the_drafts_references():
     docs = [_D(10, 'מכתב התראה - אבני דרך.docx', "מכתב התראה"), _D(11, 'החלטה ת"א 34567-08-26.pdf', "החלטה")]
     picks = {s["number"]: s["document_id"] for s in suggest_exhibits(refs, docs)}
     assert picks == {1: 11, 2: 10}
+
+
+async def test_case_page_shows_client_name_and_linked_court_cases(client, db_session, make_org, make_user):
+    from app.db.models.client import Client
+
+    firm = await make_org()
+    lawyer = await make_user(firm, UserRole.LAWYER)
+    customer = Client(name='יזמות הצפון בע"מ', organization_id=firm.id)
+    db_session.add(customer)
+    await db_session.flush()
+    case = Case(title="תיק בדיקה", created_by_user_id=lawyer.id, organization_id=firm.id, client_id=customer.id)
+    db_session.add(case)
+    await db_session.flush()
+    db_session.add(CourtCaseLink(organization_id=firm.id, case_id=case.id, case_number='ת"א 34567-08-26',
+                                 court="בית משפט השלום בתל אביב-יפו", source="connector",
+                                 details={"judge": "מיכל אברהם", "status": "פתוח"}))
+    await db_session.flush()
+
+    body = (await client.get(f"/v1/cases/{case.id}", headers=auth_headers(lawyer))).json()
+    assert body["client_name"] == 'יזמות הצפון בע"מ'
+    assert body["court_cases"][0]["case_number"] == 'ת"א 34567-08-26'
+    assert body["court_cases"][0]["judge"] == "מיכל אברהם"
+
+
+async def test_unlinked_court_case_comes_with_a_suggested_case(client, db_session, make_org, make_user):
+    firm = await make_org()
+    lawyer = await make_user(firm, UserRole.LAWYER)
+    case = Case(title="יזמות הצפון נ' כרמל ציוד הנדסי", created_by_user_id=lawyer.id, organization_id=firm.id)
+    db_session.add(case)
+    await db_session.flush()
+    db_session.add(CourtCaseLink(organization_id=firm.id, case_number='ת"א 45678-09-26', source="connector",
+                                 title='יזמות הצפון בע"מ נ\' כרמל ציוד הנדסי בע"מ'))
+    await db_session.flush()
+
+    status = (await client.get("/v1/connector/netlaw/status", headers=auth_headers(lawyer))).json()
+    suggested = status["court_cases"][0]["suggested_case"]
+    assert suggested and suggested["case_id"] == case.id
+
+
+async def test_dashboard_lists_filings_waiting_for_the_lawyer(client, db_session, make_org, make_user):
+    from app.db.models.legal_workflow import LegalWorkflow
+
+    firm = await make_org()
+    lawyer = await make_user(firm, UserRole.LAWYER)
+    case = Case(title="תיק בדיקה", created_by_user_id=lawyer.id, organization_id=firm.id)
+    db_session.add(case)
+    await db_session.flush()
+    for status_value in ("READY_FOR_COURT_SUBMISSION", "IN_HUMAN_REVIEW", "SUBMITTED"):
+        db_session.add(LegalWorkflow(case_id=case.id, organization_id=firm.id, created_by_user_id=lawyer.id,
+                                     workflow_type="court_response_bundle",
+                                     status=status_value, metadata_json={"response_type": "response_to_motion"}))
+    await db_session.flush()
+
+    # The workflow routes mount only with LEGAL_WORKFLOWS_ENABLED, so call the endpoint itself.
+    from app.api.v1.endpoints.workflows import workflows_needing_attention
+
+    items = await workflows_needing_attention(db=db_session, current_user=lawyer, org_id=firm.id)
+    assert sorted(i["action"] for i in items) == ["file", "review"]  # a filed one needs nothing
+    assert all(i["case_title"] == "תיק בדיקה" for i in items)

@@ -33,6 +33,10 @@ import { UploadProgressList } from "./UploadProgressList";
 import { downloadDocument, UPLOAD_ACCEPT_ATTR } from "../../services/documents";
 import { getApiErrorMessage } from "../../lib/apiError";
 import { formatDate } from "../../lib/formatters";
+import { documentName } from "../intake/intakeText";
+
+/** "PDF", "DOCX"… shown as a small badge beside the document name. */
+const fileExtension = (filename?: string | null) => (filename?.match(/\.([a-z0-9]{2,5})$/i)?.[1] ?? "").toUpperCase();
 import { israelLocalToUtcIso, toDate } from "../../lib/datetime";
 import { describeFailureReason, isAiDisabledByPolicy } from "../../lib/documentStatus";
 
@@ -127,6 +131,14 @@ const getFreshDocumentListCache = (key: string) => {
 
 export function DocumentList() {
   const navigate = useNavigate();
+  // Case titles for the "Case" column (a lawyer knows cases by name, not by number).
+  const [caseTitles, setCaseTitles] = useState<Record<number, string>>({});
+  useEffect(() => {
+    api
+      .get<{ id: number; title: string }[]>("/v1/cases/")
+      .then(({ data }) => setCaseTitles(Object.fromEntries(data.map((c) => [c.id, c.title]))))
+      .catch(() => setCaseTitles({}));
+  }, []);
   const { t } = useTranslation();
   const { showSnackbar } = useSnackbar();
   const { confirm } = useConfirm();
@@ -825,7 +837,7 @@ export function DocumentList() {
                     {t("documentList.table.case")}
                   </th>
                   <th className="px-6 py-3.5 text-xs uppercase text-start tracking-wider">
-                    {t("casesPage.notes")}
+                    {t("documentList.table.tags")}
                   </th>
                   <th className="px-6 py-3.5 text-xs uppercase text-start tracking-wider">
                     {t("casesPage.date")}
@@ -886,30 +898,40 @@ export function DocumentList() {
                                   e.stopPropagation();
                                   navigate(`/documents/${doc.id}`);
                                 }}
-                                className="font-medium text-neutral-800 hover:underline"
+                                className="font-medium text-neutral-800 hover:underline min-w-[12rem]"
                                 dir="auto"
+                                title={doc.filename}
                               >
-                                {doc.filename}
+                                {documentName(doc.filename) || doc.filename}
                               </a>
                             ) : (
-                              <span className="font-medium text-neutral-800" dir="auto">
-                                {doc.filename}
+                              <span className="font-medium text-neutral-800 min-w-[12rem]" dir="auto" title={doc.filename}>
+                                {documentName(doc.filename) || doc.filename}
+                              </span>
+                            )}
+                            {fileExtension(doc.filename) && (
+                              <span className="shrink-0 rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-neutral-500">
+                                {fileExtension(doc.filename)}
                               </span>
                             )}
                           </div>
                         </td>
-                        <td className="px-6 py-4 text-neutral-600">
-                          {doc.case_id
-                            ? t("documentList.caseNumber", { id: doc.case_id })
-                            : t("documentList.noCase")}
+                        <td className="px-6 py-4 text-neutral-600 max-w-[14rem]">
+                          {doc.case_id ? (
+                            <span className="line-clamp-2" dir="auto" title={caseTitles[doc.case_id]}>
+                              {caseTitles[doc.case_id] || t("documentList.caseNumber", { id: doc.case_id })}
+                            </span>
+                          ) : (
+                            <span className="text-neutral-400">{t("documentList.noCase")}</span>
+                          )}
                         </td>
                         <td className="px-6 py-4">
                           <div className="flex gap-1.5 flex-wrap">
                             {doc.tags && doc.tags.length > 0 ? (
-                              doc.tags.map((tag) => (
+                              doc.tags.slice(0, 2).map((tag) => (
                                 <span
                                   key={tag.id}
-                                  className="inline-flex items-center px-2 py-1 rounded-md text-xs font-medium bg-secondary-50 text-secondary-700 border border-secondary-200"
+                                  className="inline-flex items-center whitespace-nowrap px-2 py-1 rounded-md text-xs font-medium bg-neutral-50 text-neutral-700 border border-neutral-200"
                                 >
                                   <Tag className="h-3 w-3 me-1 opacity-60" aria-hidden="true" />
                                   {tag.name}
@@ -921,9 +943,17 @@ export function DocumentList() {
                                 {doc.classification || t("searchPage.unclassified")}
                               </span>
                             )}
+                            {doc.tags && doc.tags.length > 2 && (
+                              <span
+                                className="inline-flex items-center px-2 py-1 rounded-md text-xs font-medium text-neutral-500"
+                                title={doc.tags.slice(2).map((tag) => tag.name).join(", ")}
+                              >
+                                +{doc.tags.length - 2}
+                              </span>
+                            )}
                           </div>
                         </td>
-                        <td className="px-6 py-4 text-neutral-500">
+                        <td className="px-6 py-4 text-neutral-500 whitespace-nowrap">
                           <div className="flex items-center">
                             <Calendar className="h-3.5 w-3.5 me-1.5 opacity-70" aria-hidden="true" />
                             {formatDate(doc.created_at)}

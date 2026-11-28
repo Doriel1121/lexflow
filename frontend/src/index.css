@@ -51,9 +51,10 @@
   }
 }
 
-/* Custom global styles */
+/* Custom global styles — serif headings: Merriweather for Latin, Frank Ruhl Libre for Hebrew
+   (case titles are Hebrew even when the interface is in English). */
 .font-serif {
-  font-family: 'Merriweather', Georgia, serif;
+  font-family: 'Merriweather', 'Frank Ruhl Libre', Georgia, serif;
 }
 
 /* Ensure consistent Hebrew font rendering across all pages and elements when in Hebrew mode */
@@ -70,6 +71,13 @@ html[lang="he"] .font-sans,
 [dir="rtl"] .font-serif,
 [dir="rtl"] .font-sans {
   font-family: var(--font-hebrew) !important;
+}
+
+/* Hebrew interface: headings keep a serif voice instead of falling back to the sans UI face. */
+html[lang="he"] .font-serif,
+[dir="rtl"] .font-serif,
+[dir="rtl"] .font-serif * {
+  font-family: 'Frank Ruhl Libre', 'Merriweather', Georgia, serif !important;
 }
 
 /* ─── TipTap / ProseMirror editor styles ─────────────────────────────────── */

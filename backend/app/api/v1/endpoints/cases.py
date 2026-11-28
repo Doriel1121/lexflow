@@ -283,7 +283,26 @@ async def read_case_by_id(
         }
         deadlines_with_doc.append(d_dict)
 
+    from app.db.models.court_connector import CourtCaseLink
+
+    links = (
+        await db.execute(
+            select(CourtCaseLink)
+            .where(CourtCaseLink.case_id == case.id, CourtCaseLink.organization_id == case.organization_id)
+            .order_by(CourtCaseLink.case_number)
+        )
+    ).scalars().all()
+    court_cases = [
+        {
+            "id": link.id, "case_number": link.case_number, "court": link.court, "title": link.title,
+            "judge": (link.details or {}).get("judge"), "status": (link.details or {}).get("status"),
+            "source": link.source, "last_synced_at": link.last_synced_at,
+        }
+        for link in links
+    ]
+
     case_dict = {
+        "court_cases": court_cases,
         "id": case.id,
         "title": case.title,
         "description": case.description,

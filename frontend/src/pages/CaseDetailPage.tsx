@@ -156,6 +156,11 @@ const CaseDetailPage: React.FC = () => {
     };
   }, [fetchCaseSilent]);
 
+  const daysUntil = (iso: string) => Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000);
+  const nextDeadline = (caseData?.deadlines ?? [])
+    .filter((d) => !d.is_completed && d.status !== "dismissed" && new Date(d.deadline_date).getTime() >= Date.now() - 86_400_000)
+    .sort((a, b) => new Date(a.deadline_date).getTime() - new Date(b.deadline_date).getTime())[0];
+
   const fetchTeamMembers = async () => {
     try {
       const meRes = await api.get("/v1/users/me");
@@ -485,70 +490,89 @@ const CaseDetailPage: React.FC = () => {
         </button>
       </div>
 
-      <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm relative overflow-hidden">
-        <div className="absolute top-0 end-0 w-64 h-64 bg-primary/5 rounded-full -me-32 -mt-32 blur-3xl" aria-hidden="true" />
-        <div className="relative z-10">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div>
-              <div className="flex items-center gap-3 mb-1">
-                <span
-                  className={`px-2 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider border ${caseData.status.toLowerCase() === "open" ? "bg-green-100 text-green-800 border-green-200" : "bg-slate-100 text-slate-700 border-slate-200"}`}
-                >
-                  {t(`casesPage.${caseData.status.toLowerCase()}`, { defaultValue: caseData.status })}
-                </span>
-              </div>
-              <h1 className="text-3xl font-serif font-bold text-slate-800 tracking-tight" dir="auto">
-                {caseData.title}
-              </h1>
+      <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
+        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-5">
+          <div className="min-w-0">
+            <div className="flex items-center gap-3 mb-1.5">
+              <span
+                className={`px-2 py-0.5 rounded-full text-xs font-bold tracking-wide border ${caseData.status.toLowerCase() === "open" ? "bg-emerald-50 text-emerald-800 border-emerald-200" : "bg-slate-100 text-slate-700 border-slate-200"}`}
+              >
+                {t(`casesPage.${caseData.status.toLowerCase()}`, { defaultValue: caseData.status })}
+              </span>
             </div>
-
-            <div className="flex flex-wrap items-center gap-6">
-              <div className="flex items-center gap-2 text-xs">
-                <Calendar className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
-                <div>
-                  <p className="text-slate-600 font-medium leading-tight">{t("caseDetail.created")}</p>
-                  <p className="font-bold text-slate-700">{formatDateIL(caseData.created_at, lang)}</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 text-xs">
-                <User className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
-                <div>
-                  <p className="text-slate-600 font-medium leading-tight">{t("caseDetail.assignedTo")}</p>
-                  <button
-                    type="button"
-                    onClick={openAssignLawyerModal}
-                    className="font-bold text-slate-700 hover:text-primary transition-colors text-start underline-offset-2 hover:underline"
-                  >
-                    {caseData.assigned_lawyer_name || t("casesPage.unassigned")}
-                  </button>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 text-xs">
-                <User className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
-                <div>
-                  <p className="text-slate-600 font-medium leading-tight">{t("casesPage.client")}</p>
-                  <p className="font-bold text-slate-700">
-                    {caseData.client_name ||
-                      (caseData.client_id
-                        ? t("casesPage.clientFallback", { id: caseData.client_id })
-                        : t("caseDetail.notAvailable"))}
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 text-xs">
-                <FileText className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
-                <div>
-                  <p className="text-slate-600 font-medium leading-tight">{t("casesPage.docs")}</p>
-                  <p className="font-bold text-slate-700">{caseData.documents?.length || 0}</p>
-                </div>
-              </div>
-            </div>
+            <h1 className="text-3xl font-serif font-bold text-slate-900 tracking-tight" dir="auto">
+              {caseData.title}
+            </h1>
+            {/* The court case(s): number, court, judge — what a lawyer looks for first */}
+            {(caseData.court_cases ?? []).map((court) => (
+              <p key={court.id} className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-700">
+                <Scale className="h-4 w-4 shrink-0 text-primary-700" aria-hidden="true" />
+                <bdi className="font-semibold text-slate-900">{court.case_number}</bdi>
+                {court.court && (
+                  <>
+                    <span aria-hidden="true" className="text-slate-400">·</span>
+                    <span dir="auto">{court.court}</span>
+                  </>
+                )}
+                {court.judge && (
+                  <>
+                    <span aria-hidden="true" className="text-slate-400">·</span>
+                    <span dir="auto">{t("caseDetail.judge", { name: court.judge })}</span>
+                  </>
+                )}
+                {court.last_synced_at && (
+                  <span className="text-xs text-slate-500">
+                    ({t("caseDetail.syncedAt", { time: formatDateTimeIL(court.last_synced_at, lang) })})
+                  </span>
+                )}
+              </p>
+            ))}
+            {caseData.description && (
+              <p className="text-slate-600 text-sm mt-2 max-w-3xl line-clamp-1 hover:line-clamp-none transition-all cursor-default" dir="auto">
+                {caseData.description}
+              </p>
+            )}
           </div>
-          {caseData.description && (
-            <p className="text-slate-600 text-sm mt-3 max-w-3xl line-clamp-1 hover:line-clamp-none transition-all cursor-default italic" dir="auto">
-              {caseData.description}
-            </p>
-          )}
+
+          <dl className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4 gap-x-6 gap-y-3 text-xs shrink-0">
+            <div>
+              <dt className="text-slate-500 font-medium">{t("casesPage.client")}</dt>
+              <dd className="mt-0.5 font-semibold text-slate-800" dir="auto">
+                {caseData.client_name ||
+                  (caseData.client_id
+                    ? t("casesPage.clientFallback", { id: caseData.client_id })
+                    : t("caseDetail.notAvailable"))}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-slate-500 font-medium">{t("caseDetail.assignedTo")}</dt>
+              <dd className="mt-0.5">
+                <button
+                  type="button"
+                  onClick={openAssignLawyerModal}
+                  className="font-semibold text-slate-800 hover:text-primary-800 transition-colors text-start underline-offset-2 hover:underline"
+                >
+                  {caseData.assigned_lawyer_name || t("casesPage.unassigned")}
+                </button>
+              </dd>
+            </div>
+            <div>
+              <dt className="text-slate-500 font-medium">{t("caseDetail.nextDeadline")}</dt>
+              <dd className={`mt-0.5 font-semibold ${nextDeadline && daysUntil(nextDeadline.deadline_date) <= 7 ? "text-red-700" : "text-slate-800"}`}>
+                {nextDeadline ? (
+                  <span title={nextDeadline.title || nextDeadline.description || undefined}>
+                    {formatDateIL(nextDeadline.deadline_date, lang)}
+                  </span>
+                ) : (
+                  <span className="font-normal text-slate-500">{t("caseDetail.noUpcoming")}</span>
+                )}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-slate-500 font-medium">{t("casesPage.docs")}</dt>
+              <dd className="mt-0.5 font-semibold text-slate-800 tabular-nums">{caseData.documents?.length || 0}</dd>
+            </div>
+          </dl>
         </div>
       </div>
 
@@ -571,7 +595,7 @@ const CaseDetailPage: React.FC = () => {
               type="button"
               onClick={handleStartWorkflow}
               disabled={startingWorkflow || !hasCompletedDoc}
-              className="flex items-center gap-2 px-3 py-1.5 bg-blue-600 text-white rounded-xl text-sm font-medium hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              className="flex items-center gap-2 px-3 py-1.5 bg-primary-800 text-white rounded-xl text-sm font-medium hover:bg-primary-900 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               title={!hasCompletedDoc ? t("workflows.needsDocument") : t("workflows.startHint")}
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
@@ -593,7 +617,7 @@ const CaseDetailPage: React.FC = () => {
                     id={`workflow-row-${wf.id}`}
                     type="button"
                     onClick={() => navigate(`/cases/${id}/workflows/${wf.id}`)}
-                    className="w-full text-start flex items-center justify-between p-3 rounded-xl border border-slate-100 hover:border-blue-200 hover:bg-blue-50 transition-all group"
+                    className="w-full text-start flex items-center justify-between p-3 rounded-xl border border-slate-100 hover:border-primary-200 hover:bg-primary-50 transition-all group"
                   >
                     <div>
                       <p className="text-sm font-medium text-slate-800" dir="auto">
@@ -617,7 +641,7 @@ const CaseDetailPage: React.FC = () => {
                         {formatDateIL(wf.created_at, lang)}
                       </p>
                     </div>
-                    <span className="text-slate-500 group-hover:text-blue-600 transition-colors rtl:rotate-180" aria-hidden="true">→</span>
+                    <span className="text-slate-500 group-hover:text-primary-800 transition-colors rtl:rotate-180" aria-hidden="true">→</span>
                   </button>
                 </li>
               ))}

@@ -22,6 +22,7 @@ import { describeFailureReason } from "../../lib/documentStatus";
 import { FormattedAnswer } from "../ai/FormattedAnswer";
 import { datedEntries } from "../../lib/keyDates";
 import { formatDateIL } from "../../lib/datetime";
+import { documentName } from "../intake/intakeText";
 
 const PREVIEWABLE_PDF = /\.pdf$/i;
 const PREVIEWABLE_IMAGE = /\.(png|jpe?g)$/i;
@@ -576,8 +577,8 @@ export function DocumentViewer() {
           </button>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-lg font-bold text-slate-800 break-all" dir="auto">
-                {document.filename}
+              <h1 className="text-xl font-serif font-bold text-slate-900 break-words" dir="auto" title={document.filename}>
+                {documentName(document.filename) || document.filename}
               </h1>
               {normalizedStatus === "failed" && (
                 <div className="flex items-center gap-2 text-red-700 bg-red-50 px-2 py-0.5 rounded border border-red-200">

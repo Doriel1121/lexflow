@@ -9,6 +9,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useConfirm } from "../../context/ConfirmContext";
 import { getDocumentDownloadUrl } from "../../services/documents";
+import api from "../../services/api";
 import { useWorkflow } from "../../hooks/useWorkflow";
 import { useWorkflowSocket } from "../../hooks/useWorkflowSocket";
 import { WorkflowHeader } from "../../components/workflows/WorkflowHeader";
@@ -61,19 +62,38 @@ export default function WorkflowWorkspace() {
   const sourceDocumentId = workflow?.source_document_id ?? null;
   const [sourceDocumentUrl, setSourceDocumentUrl] = useState<string | null>(null);
   const [sourceDocumentName, setSourceDocumentName] = useState<string | null>(null);
+  const [sourceDocumentText, setSourceDocumentText] = useState<string | null>(null);
   useEffect(() => {
     setSourceDocumentUrl(null);
     setSourceDocumentName(null);
+    setSourceDocumentText(null);
     if (!sourceDocumentId) return;
     let cancelled = false;
     getDocumentDownloadUrl(sourceDocumentId, "inline")
       .then(({ url, filename }) => {
         if (cancelled) return;
-        setSourceDocumentName(filename);
         if (/\.pdf$/i.test(filename)) setSourceDocumentUrl(url);
       })
       .catch(() => {
         /* preview is optional */
+      });
+    // The document's own name (the download name is storage-safe: ת"א becomes ת_א) and
+    // its extracted text, so the review pane can show text when there is no PDF preview.
+    api
+      .get<{ filename?: string }>(`/v1/documents/${sourceDocumentId}`)
+      .then(({ data }) => {
+        if (!cancelled) setSourceDocumentName(data.filename ?? null);
+      })
+      .catch(() => {
+        /* the name is optional */
+      });
+    api
+      .get<{ content?: string | null }>(`/v1/documents/${sourceDocumentId}/text`)
+      .then(({ data }) => {
+        if (!cancelled) setSourceDocumentText(data.content || null);
+      })
+      .catch(() => {
+        /* text fallback is optional */
       });
     return () => {
       cancelled = true;
@@ -236,7 +256,7 @@ export default function WorkflowWorkspace() {
           workflow={workflow}
           draft={activeDraft}
           documentUrl={sourceDocumentUrl}
-          documentOcrText={null} /* TODO: fetch from document content */
+          documentOcrText={sourceDocumentText}
           documentFilename={sourceDocumentName}
           onDraftApproved={handleDraftApproved}
           onRevisionRequested={handleRevisionRequested}
