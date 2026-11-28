@@ -12,6 +12,16 @@ from app.services.ai_usage_logger import track_ai_call
 
 logger = logging.getLogger(__name__)
 
+
+def current_embedding_model() -> str:
+    """Identifier ("provider:model") of the active embedding model, stored per chunk so
+    vectors from different models are never compared (a model switch triggers re-embedding)."""
+    provider = ai_router.provider_for(AITask.EMBEDDING)
+    name = provider.__class__.__name__.replace("Provider", "").lower()
+    model = getattr(provider, "embedding_model", None) or getattr(provider, "model", None) or "unknown"
+    return f"{name}:{model}"[:120]
+
+
 class LLMService:
     def __init__(self):
         pass
@@ -118,6 +128,9 @@ class LLMService:
                 task_type=task_type,
                 input_chars=len(text or ""),
             )
+            from app.services.ai_policy import prepare_text
+
+            text = await prepare_text(organization_id, embedding_provider, text)
             effective_input_type = input_type or ("search_query" if ("query" in task_type or "ask" in task_type) else "search_document")
             async with track_ai_call(
                 db,
@@ -126,12 +139,7 @@ class LLMService:
                 provider=embedding_provider,
                 input_text=text,
             ) as usage:
-                import inspect
-                fn_params = inspect.signature(embedding_provider.generate_embedding).parameters
-                if "input_type" in fn_params:
-                    vector = await embedding_provider.generate_embedding(text, input_type=effective_input_type)
-                else:
-                    vector = await embedding_provider.generate_embedding(text)
+                vector = await embedding_provider.generate_embedding(text, input_type=effective_input_type)
                 usage["output_chars"] = len(vector or [])
             if is_zero_vector(vector):
                 return None
@@ -139,7 +147,8 @@ class LLMService:
         except AIQuotaExceeded:
             raise
         except Exception as e:
-            logger.warning("Error generating embedding: %s", e)
+            # Never substitute a zero vector: the chunk stays un-embedded and is retried.
+            logger.warning("Embedding failed (%s): %s", type(e).__name__, e)
             return None
 
     async def generate_embeddings(
@@ -149,8 +158,13 @@ class LLMService:
         db: Optional[AsyncSession] = None,
         organization_id: Optional[int] = None,
         task_type: str = "embedding.document_chunk_batch",
+        raise_transient: bool = False,
     ) -> List[Optional[List[float]]]:
-        """Batch embeddings when supported by provider; falls back to per-text."""
+        """Batch embeddings when supported by provider; falls back to per-text.
+
+        With ``raise_transient`` a rate limit or transient provider error is raised
+        instead of returning ``None`` vectors, so a background job can retry the batch
+        later rather than recording the chunks as permanently failed."""
         if not texts:
             return []
         embedding_provider = ai_router.provider_for(
@@ -173,39 +187,32 @@ class LLMService:
             input_chars=sum(len(t or "") for t in texts),
         )
 
-        batch_fn = getattr(embedding_provider, "generate_embeddings", None)
-        if callable(batch_fn):
-            try:
-                async with track_ai_call(
-                    db,
-                    organization_id=organization_id,
-                    task_type=task_type,
-                    provider=embedding_provider,
-                    input_chars=sum(len(t or "") for t in texts),
-                ) as usage:
-                    vectors = await batch_fn(texts)
-                    usage["output_chars"] = sum(len(v or []) for v in vectors or [])
-                out: List[Optional[List[float]]] = []
-                for v in vectors:
-                    out.append(None if is_zero_vector(v) else v)
-                # Be defensive if provider returns wrong length.
-                if len(out) != len(texts):
-                    out = (out + [None for _ in range(len(texts))])[: len(texts)]
-                return out
-            except Exception as e:
-                logger.warning("Error generating batch embeddings: %s", e)
+        try:
+            from app.services.ai_policy import prepare_texts
 
-        # Fallback: sequential per-text (still safe, just slower / more requests).
-        out: List[Optional[List[float]]] = []
-        for t in texts:
-            out.append(
-                await self.generate_embedding(
-                    t,
-                    db=db,
-                    organization_id=organization_id,
-                    task_type=task_type,
-                )
-            )
+            texts = await prepare_texts(organization_id, embedding_provider, texts)
+            async with track_ai_call(
+                db,
+                organization_id=organization_id,
+                task_type=task_type,
+                provider=embedding_provider,
+                input_chars=sum(len(t or "") for t in texts),
+            ) as usage:
+                vectors = await embedding_provider.generate_embeddings(texts, input_type="search_document")
+                usage["output_chars"] = sum(len(v or []) for v in vectors or [])
+        except Exception as e:
+            import asyncio
+
+            from app.core.ai_provider import AIRateLimited, AITransientError
+
+            if raise_transient and isinstance(e, (AIRateLimited, AITransientError, asyncio.TimeoutError)):
+                raise
+            logger.warning("Batch embedding failed (%s): %s", type(e).__name__, e)
+            return [None for _ in texts]
+
+        out: List[Optional[List[float]]] = [None if is_zero_vector(v) else v for v in vectors]
+        if len(out) != len(texts):
+            out = (out + [None for _ in range(len(texts))])[: len(texts)]
         return out
 
     async def generate_text(
@@ -220,6 +227,9 @@ class LLMService:
         language: Optional[str] = None,
         risk_level: Optional[AIRiskLevel | str] = None,
         requires_citations: bool = False,
+        system: Optional[str] = None,
+        temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
     ) -> Optional[str]:
         provider = ai_router.provider_for(
             AITask.READER,
@@ -255,9 +265,53 @@ class LLMService:
             provider=provider,
             input_text=prompt,
         ) as usage:
-            response_text = await provider.generate_text(prompt)
+            from app.services.ai_policy import prepare_text
+
+            prompt = await prepare_text(organization_id, provider, prompt)
+            response_text = await provider.generate_text(
+                prompt, system=system, temperature=temperature, max_tokens=max_tokens
+            )
             usage["output_chars"] = len(response_text or "")
             return response_text
+
+    async def stream_text(
+        self,
+        prompt: str,
+        *,
+        system: Optional[str] = None,
+        db: Optional[AsyncSession] = None,
+        organization_id: Optional[int] = None,
+        task_type: str = "reader.text_stream",
+        intent: Optional[AIIntent | str] = None,
+        feature: Optional[str] = None,
+        language: Optional[str] = None,
+        risk_level: Optional[AIRiskLevel | str] = None,
+        requires_citations: bool = False,
+        max_tokens: Optional[int] = None,
+    ):
+        """Async generator of text deltas with the same routing, quota, data-policy and
+        telemetry guarantees as ``generate_text``."""
+        provider = ai_router.provider_for(
+            AITask.READER,
+            self._reader_context(
+                prompt=prompt, task_type=task_type, intent=intent, feature=feature, language=language,
+                risk_level=risk_level, requires_citations=requires_citations,
+            ),
+        )
+        if not provider.active:
+            return
+        await enforce_ai_quota(db, organization_id=organization_id, task_type=task_type, input_chars=len(prompt or ""))
+        from app.services.ai_policy import prepare_text
+
+        prompt = await prepare_text(organization_id, provider, prompt)
+        async with track_ai_call(
+            db, organization_id=organization_id, task_type=task_type, provider=provider, input_text=prompt
+        ) as usage:
+            produced = 0
+            async for delta in provider.stream_text(prompt, system=system, max_tokens=max_tokens):
+                produced += len(delta)
+                yield delta
+            usage["output_chars"] = produced
 
     async def generate_json(
         self,
@@ -271,6 +325,8 @@ class LLMService:
         language: Optional[str] = None,
         risk_level: Optional[AIRiskLevel | str] = None,
         requires_citations: bool = False,
+        system: Optional[str] = None,
+        max_tokens: Optional[int] = None,
     ) -> Optional[Dict[str, object]]:
         provider = ai_router.provider_for(
             AITask.READER,
@@ -306,7 +362,10 @@ class LLMService:
             provider=provider,
             input_text=prompt,
         ) as usage:
-            response_json = await provider.generate_json(prompt)
+            from app.services.ai_policy import prepare_text
+
+            prompt = await prepare_text(organization_id, provider, prompt)
+            response_json = await provider.generate_json(prompt, system=system, max_tokens=max_tokens)
             usage["output_chars"] = len(json.dumps(response_json, ensure_ascii=False)) if response_json else 0
             return response_json
 

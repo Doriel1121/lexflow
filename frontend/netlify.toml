@@ -3,4 +3,25 @@
   publish = "dist"
 
 [build.environment]
-  NODE_VERSION = "18"
+  NODE_VERSION = "22"
+  # VITE_API_BASE_URL must be set in the Netlify UI (the build fails without it).
+
+# Security headers. Keep in sync with public/_headers and nginx.conf.
+# Netlify applies BOTH this file and public/_headers; identical values are
+# harmless, but if you change one, change the other (or delete _headers when
+# deploying only to Netlify).
+#
+# DEPLOY-SPECIFIC: replace https://api.example.com / wss://api.example.com in
+# connect-src with the real API origin and its wss. Fonts are self-hosted, so
+# no third-party font/style hosts are allowed.
+# frame-src / img-src allow https: for short-lived storage preview URLs —
+# narrow to the storage bucket origin when known.
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https:; connect-src 'self' https://api.example.com wss://api.example.com; frame-src 'self' blob: https:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+    X-Frame-Options = "DENY"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=()"
+    Strict-Transport-Security = "max-age=31536000; includeSubDomains"

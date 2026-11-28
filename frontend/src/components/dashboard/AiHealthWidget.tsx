@@ -45,7 +45,7 @@ export function AiHealthWidget() {
           </div>
           <div>
             <h3 className="text-sm font-bold text-slate-800">{t('aiHealth.title')}</h3>
-            <p className="text-[11px] text-slate-400">
+            <p className="text-xs text-slate-500">
               {t('aiHealth.provider', { provider: data.provider })}
             </p>
           </div>
@@ -70,7 +70,7 @@ export function AiHealthWidget() {
         <Stat label={t('aiHealth.errors7d')} value={data.processing_errors_7d} warn />
       </div>
 
-      <div className="flex flex-wrap gap-2 text-[11px] text-slate-500 mb-3">
+      <div className="flex flex-wrap gap-2 text-xs text-slate-500 mb-3">
         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-50">
           <Sparkles className="h-3 w-3" />
           {t('aiHealth.chunkedDocs', { count: data.chunked_analysis_documents })}
@@ -82,7 +82,7 @@ export function AiHealthWidget() {
 
       {needsAttention && data.recent_errors.length > 0 && (
         <div className="border-t border-slate-100 pt-3">
-          <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-2">
+          <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">
             {t('aiHealth.recentErrors')}
           </p>
           <ul className="space-y-1.5 max-h-28 overflow-y-auto">
@@ -114,7 +114,7 @@ function Stat({
 }) {
   return (
     <div className="rounded-xl bg-slate-50 px-3 py-2">
-      <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">{label}</p>
+      <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">{label}</p>
       <p
         className={`text-lg font-bold mt-0.5 ${
           warn && value > 0 ? 'text-amber-700' : 'text-slate-800'

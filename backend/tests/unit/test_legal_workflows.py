@@ -1,9 +1,7 @@
 import pytest
-import fitz
 import uuid
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 from datetime import datetime
-from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -33,7 +31,7 @@ from app.schemas.legal_workflow import (
     CourtBundleCreate,
 )
 from app.services.workflow_engine import workflow_engine
-from app.services.court_bundle_assembler import court_bundle_assembler, render_html_to_pdf
+from app.services.court_bundle_assembler import court_bundle_assembler
 
 
 async def setup_test_org_user_case(db_session: AsyncSession):
@@ -260,50 +258,54 @@ async def test_bundle_assembly_e2e(db_session: AsyncSession):
     )
     bundle = await legal_workflow_crud.create_bundle(db_session, workflow, bundle_in)
 
-    # Mock storage service and local file path resolution
-    # Create real dummy PDF files for PyMuPDF to read/manipulate
-    doc1 = fitz.open()
-    doc1.new_page()
-    doc1.new_page()  # 2 pages
-    pdf1_bytes = doc1.tobytes()
-    doc1.close()
+    # The case's complaint is chosen as exhibit 1 (exhibits are only what the lawyer picks).
+    workflow.metadata_json = {"response_type": "notice_to_court", "case_number": "ת\"א 1234-05-26",
+                              "exhibits": [{"document_id": source_doc.id, "label": "כתב התביעה"}]}
+    await db_session.flush()
 
-    # Write dummy complaint PDF file to uploads dir mock location
-    import os
-    os.makedirs(os.path.join("uploads", "cases", "1"), exist_ok=True)
-    complaint_path = os.path.join("uploads", "cases", "1", "complaint.pdf")
-    with open(complaint_path, "wb") as f:
-        f.write(pdf1_bytes)
+    from app.services import legal_pdf
 
-    try:
-        # Mock storage_service save_file_bytes to return fake URLs
-        mock_save = MagicMock()
-        async def fake_save(content: bytes, destination: str, filename: str):
-            return f"http://localhost:8000/uploads/{destination}/{filename}", Path(os.path.join("uploads", destination, filename))
-        
-        with patch("app.services.court_bundle_assembler.storage_service.save_file_bytes", side_effect=fake_save):
-            # Run bundle assembly
+    exhibit_pdf = legal_pdf.render_text_document("כתב התביעה", "התובעת תובעת סך של 1,000 ש\"ח.\n\nפסקה שנייה.")
+    stored = {}
+
+    class _Stored:
+        def __init__(self, key, size):
+            self.key, self.size = key, size
+
+    async def fake_store(content: bytes, *, organization_id, filename, category="docs", content_type=None):
+        key = f"org/{organization_id}/{category}/{uuid.uuid4().hex}/{filename}"
+        stored[key] = content
+        return _Stored(key, len(content))
+
+    async def fake_exhibit(doc):
+        return exhibit_pdf, {"scanned": False}
+
+    if True:
+        with patch("app.services.court_bundle_assembler.storage_service.store_bytes", side_effect=fake_store), \
+             patch("app.services.court_bundle_assembler.load_exhibit_pdf", side_effect=fake_exhibit):
             assembled = await court_bundle_assembler.assemble_bundle(db_session, workflow.id, org.id)
-            
+
             assert assembled.status == CourtBundleStatus.READY.value
             assert assembled.final_artifact_id is not None
-            assert assembled.toc_artifact_id is not None
+            assert assembled.toc_artifact_id is not None  # exhibit index (Regulation 15)
             assert len(assembled.items) > 0
-            
-            # Verify manifest
-            assert assembled.manifest["total_pages"] > 0
-            assert assembled.manifest["draft_pages"] > 0
-            assert len(assembled.manifest["chunks"]) > 0
+            assert all(key.startswith(f"org/{org.id}/filings/") for key in stored)  # tenant-prefixed
 
-            # Verify workflow step statuses
+            manifest = assembled.manifest
+            assert manifest["pleading_pages"] >= 1 and manifest["index_pages"] == 1
+            # pleading + index + exhibit cover + exhibit pages, consecutively numbered
+            exhibit = manifest["exhibits"][0]
+            assert exhibit["number"] == 1 and exhibit["label"] == "כתב התביעה"
+            assert exhibit["page"] == manifest["pleading_pages"] + manifest["index_pages"] + 1
+            assert manifest["total_pages"] == exhibit["page"] + exhibit["pages"]
+            assert manifest["volumes"][0]["filename"].startswith("הודעה לבית המשפט - ת״א 1234-05-26")
+
             steps = await legal_workflow_crud.get_steps(db_session, workflow.id, org.id)
-            bundle_steps = [s for s in steps if s.step_key.startswith("bundle.")]
-            for s in bundle_steps:
-                assert s.status == WorkflowStepStatus.COMPLETED.value
+            for s in (s for s in steps if s.step_key.startswith("bundle.")):
+                expected = (WorkflowStepStatus.SKIPPED.value if s.step_key == WorkflowStepKey.BUNDLE_REDACT.value
+                            else WorkflowStepStatus.COMPLETED.value)
+                assert s.status == expected
 
             # Verify workflow status
             assert workflow.status == WorkflowStatus.READY_FOR_COURT_SUBMISSION.value
-    finally:
-        # Clean up files
-        if os.path.exists(complaint_path):
-            os.remove(complaint_path)
+

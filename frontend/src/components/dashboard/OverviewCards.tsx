@@ -68,13 +68,13 @@ export function OverviewCards() {
         >
           <div className="flex items-start justify-between">
             <div>
-              <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
+              <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
                 {card.label}
               </p>
               <p className="text-3xl font-bold text-slate-800 mt-1.5">
                 {card.value}
               </p>
-              <p className="text-xs text-slate-400 mt-1">{card.description}</p>
+              <p className="text-xs text-slate-500 mt-1">{card.description}</p>
             </div>
             <div className={`p-2 rounded-xl bg-slate-50 ${card.accent}`}>
               <card.icon className="h-5 w-5" />

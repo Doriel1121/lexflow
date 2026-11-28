@@ -24,6 +24,12 @@ def estimate_tokens(text_or_count: Any) -> Optional[int]:
 
 
 def provider_name(provider: Any) -> str:
+    served = getattr(provider, "served_by", None)
+    if served:
+        return str(served)
+    name = getattr(provider, "name", None)
+    if isinstance(name, str) and name:
+        return name
     return type(provider).__name__.replace("Provider", "").lower() or "unknown"
 
 
@@ -79,6 +85,10 @@ async def record_ai_usage(
                 )
             )
             await telemetry_db.commit()
+        if status == "success":
+            from app.services.ai_quota import record_output_tokens
+
+            await record_output_tokens(organization_id, estimate_tokens(output_chars))
     except Exception as exc:
         logger.warning("Failed to record AI usage telemetry: %s", exc)
 

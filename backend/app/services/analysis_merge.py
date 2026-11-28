@@ -1,7 +1,7 @@
 """Deterministic merge of per-chunk legal analysis partials (map-reduce reduce step)."""
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 
 def _norm_str(value: Any) -> str:
@@ -142,4 +142,152 @@ def merge_analyses(partials: List[Dict[str, Any]], filename: str = "") -> Dict[s
     merged["related_documents"] = _dedupe_strings(merged["related_documents"])
     merged["tags"] = _dedupe_strings(merged["tags"])
 
-    return merged
+    return sanitize_analysis(merged)
+
+
+# ── Cleaning model output ─────────────────────────────────────────────────
+# Models fill unknown values with placeholders ("null", "NaN-NaN-NaN", "2019-00-00"),
+# list role labels ("החברה", "הבעלים") as parties, and Hebrew PDFs sometimes store
+# numbers right-to-left ("005,2" for 2,500). Shown as-is these look broken.
+_EMPTY_VALUES = {"", "null", "none", "nan", "n/a", "na", "unknown", "undefined", "-", "לא ידוע", "לא צוין"}
+_ROLE_LABELS = {
+    "החברה", "הבעלים", "היזם", "הקבלן", "הדיירים", "בעלי הדירות", "בעלי הזכויות", "יחידי הבעלים",
+    "הצדדים", "הצד", "התובע", "התובעת", "התובעים", "הנתבע", "הנתבעת", "הנתבעים", "המבקש", "המבקשת",
+    "המשיב", "המשיבה", "המוכר", "הקונה", "המשכיר", "השוכר", "הלקוח", "הנציגות", "המזמין", "הספק",
+    "העובד", "המעסיק", "company", "the company", "owner", "owners", "the owners", "developer",
+    "the developer", "contractor", "plaintiff", "defendant", "buyer", "seller", "tenant", "landlord",
+    "the parties", "party", "client",
+}
+_HONORIFICS = ('עו"ד', "עוה\"ד", "עו״ד", "מר", "גב'", "גב׳", 'ד"ר', "ד״ר", "adv.", "adv", "mr.", "mrs.", "ms.", "dr.")
+
+
+def _clean_date(value: Any) -> Any:
+    import re
+
+    from app.services.israeli_entities import extract_dates
+
+    text = _norm_str(value)
+    if text.lower() in _EMPTY_VALUES or "nan" in text.lower():
+        return None
+    iso = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ].*)?", text)
+    if iso:
+        from datetime import datetime
+
+        try:
+            return datetime(int(iso.group(1)), int(iso.group(2)), int(iso.group(3))).strftime("%Y-%m-%d")
+        except ValueError:
+            return None  # "2019-00-00": a year without a real day is not a date
+    found = extract_dates(text, limit=1)
+    return found[0] if found else None
+
+
+def _is_role_label(name: str) -> bool:
+    parts = [p.strip().strip("\"'״׳").lower() for p in name.replace("\\", "/").split("/")]
+    return all(p in _ROLE_LABELS for p in parts if p) and any(parts)
+
+
+def _person_key(name: str) -> str:
+    words = name.split()
+    while words and words[0].lower() in _HONORIFICS:
+        words = words[1:]
+    return " ".join(words).lower()
+
+
+def _clean_amount(value: Any) -> Any:
+    import re
+
+    text = _norm_str(value)
+    if text.lower() in _EMPTY_VALUES:
+        return None
+    valid = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")
+    if "," in text and not valid.fullmatch(text) and valid.fullmatch(text[::-1]):
+        return text[::-1]  # right-to-left digits from a Hebrew PDF text layer
+    return text
+
+
+def ground_dates_in_text(result: Dict[str, Any], source_text: str) -> Dict[str, Any]:
+    """Keep only key dates that actually appear in the document (in any written date
+    format). Models fill blanks: "ביום ____ בחודש ____ 2026" became "2026-01-01 (estimated
+    signing date)", and an invented date must never become a suggested deadline.
+    Ungrounded entries with a description are kept as obligations instead."""
+    if not isinstance(result, dict) or not source_text:
+        return result
+    from app.services.israeli_entities import extract_dates
+
+    written = set(extract_dates(source_text, limit=1_000_000))
+    kept: List[Any] = []
+    moved: List[Dict[str, Any]] = []
+    for item in result.get("key_dates") or []:
+        date = item.get("date") if isinstance(item, dict) else item
+        if date in written:
+            kept.append(item)
+        elif isinstance(item, dict) and _norm_str(item.get("description")):
+            moved.append({"party": "", "obligation": _norm_str(item.get("description")), "deadline": None})
+    result["key_dates"] = kept
+    if moved:
+        result["obligations"] = _dedupe_list(
+            list(result.get("obligations") or []) + moved,
+            lambda o: _norm_str(o.get("obligation") if isinstance(o, dict) else o).lower(),
+        )
+    return result
+
+
+def sanitize_analysis(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Normalise placeholders and noise in an AI analysis (single-pass or merged)."""
+    if not isinstance(result, dict):
+        return result
+
+    # Dates lists hold real calendar dates only. Undated milestones ("within 30 days of
+    # the permit") are obligations, not dates, so they move there instead of being lost.
+    dates = []
+    undated: List[Dict[str, Any]] = []
+    for item in result.get("key_dates") or []:
+        if isinstance(item, dict):
+            description = _norm_str(item.get("description"))
+            date = _clean_date(item.get("date"))
+            if date:
+                dates.append({**item, "date": date, "description": description})
+            elif description:
+                undated.append({"party": "", "obligation": description, "deadline": None})
+        elif _clean_date(item):
+            dates.append(_clean_date(item))
+    result["key_dates"] = _dedupe_list(dates, _date_key)
+    if undated:
+        result["obligations"] = _dedupe_list(
+            list(result.get("obligations") or []) + undated,
+            lambda o: _norm_str(o.get("obligation") if isinstance(o, dict) else o).lower(),
+        )
+
+    parties: List[Any] = []
+    index_by_key: Dict[str, int] = {}
+    for party in result.get("parties") or []:
+        name = _norm_str(party.get("name") if isinstance(party, dict) else party)
+        if not name or name.lower() in _EMPTY_VALUES or _is_role_label(name):
+            continue
+        key = _person_key(name)
+        if key in index_by_key:
+            existing = parties[index_by_key[key]]
+            existing_name = _norm_str(existing.get("name") if isinstance(existing, dict) else existing)
+            if len(name) > len(existing_name):  # keep the more informative form ("עו"ד יוסי אומיד")
+                parties[index_by_key[key]] = party
+            continue
+        index_by_key[key] = len(parties)
+        parties.append(party)
+    result["parties"] = parties
+
+    terms = []
+    for term in result.get("financial_terms") or []:
+        if isinstance(term, dict):
+            amount = _clean_amount(term.get("amount"))
+            description = _norm_str(term.get("description"))
+            if amount and not any(ch.isdigit() for ch in amount):
+                # "סכום הערבות" is a description of an (unstated) amount, not an amount.
+                description = f"{amount} — {description}" if description and amount not in description else (description or amount)
+                amount = None
+            if not amount and not description:
+                continue
+            terms.append({**term, "amount": amount, "description": description})
+        elif _clean_amount(term):
+            terms.append(_clean_amount(term))
+    result["financial_terms"] = terms
+    return result

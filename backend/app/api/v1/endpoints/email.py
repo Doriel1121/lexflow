@@ -11,16 +11,16 @@ import hmac
 import logging
 import os
 import re
-import secrets
 from datetime import datetime
-from email.header import decode_header
-from typing import List, Optional
+from email.header import decode_header, make_header
+from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select, desc
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.dependencies import get_db, get_current_active_user, RoleChecker
+from app.core.config import settings
+from app.core.dependencies import require_tenant_context, TENANT_WRITE_ROLES, get_db, RoleChecker
 from app.db.models.email_config import EmailConfig, _generate_slug, _generate_secret
 from app.db.models.email_message import EmailMessage
 from app.db.models.user import User, UserRole
@@ -30,18 +30,46 @@ from app.services.email_ingestion import email_ingestion_service
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
+WEBHOOK_MAX_BYTES = 40 * 1024 * 1024  # whole email incl. attachments
+
 INBOUND_DOMAIN = "inbound.lexflow.app"
 
 
 def _decode_header_value(raw: str) -> str:
-    parts = decode_header(raw or "")
-    result = []
-    for chunk, enc in parts:
-        if isinstance(chunk, bytes):
-            result.append(chunk.decode(enc or "utf-8", errors="replace"))
-        else:
-            result.append(chunk)
-    return "".join(result)
+    """Decode RFC 2047 headers ("=?utf-8?b?...?= <a@b>" → "יוסי מזרחי <a@b>")."""
+    try:
+        return str(make_header(decode_header(raw or ""))).strip()
+    except Exception:
+        parts = decode_header(raw or "")
+        return "".join(
+            chunk.decode(enc or "utf-8", errors="replace") if isinstance(chunk, bytes) else chunk
+            for chunk, enc in parts
+        ).strip()
+
+
+def _html_to_text(html: str) -> str:
+    """Plain text from an HTML email body (court notices are often HTML-only)."""
+    import html as _html
+
+    text = re.sub(r"(?is)<(script|style).*?</\1>", " ", html or "")
+    text = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</tr>", "\n", text)
+    text = re.sub(r"<[^>]+>", " ", text)
+    return re.sub(r"[ \t]+", " ", _html.unescape(text)).strip()
+
+
+# Logos, social icons and signature images embedded in the body are not documents.
+_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff"}
+TINY_IMAGE_BYTES = 20 * 1024
+INLINE_IMAGE_MAX_BYTES = 200 * 1024
+
+
+def _is_signature_image(content_type: str, filename: str, data: bytes, *, inline: bool) -> bool:
+    is_image = (content_type or "").lower().startswith("image/") or (
+        os.path.splitext(filename or "")[1].lower() in _IMAGE_EXTENSIONS
+    )
+    if not is_image:
+        return False
+    return len(data) < TINY_IMAGE_BYTES or (inline and len(data) < INLINE_IMAGE_MAX_BYTES)
 
 
 # ---------------------------------------------------------------------------
@@ -81,12 +109,14 @@ async def email_inbound_webhook(
     logger.info("webhook: config found  id=%d  org_id=%s", config.id, config.organization_id)
 
     # 2. HMAC signature check — skipped entirely in development
+    declared = int(request.headers.get("content-length") or 0)
+    if declared > WEBHOOK_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="Payload too large")
     raw_body   = await request.body()
+    if len(raw_body) > WEBHOOK_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="Payload too large")
     sig_header = request.headers.get("X-Webhook-Signature", "")
-    is_dev     = os.getenv("APP_ENV", "production").lower() == "development"
-
-    logger.info("webhook: APP_ENV=%s  is_dev=%s  sig_header_present=%s",
-                os.getenv("APP_ENV", "production"), is_dev, bool(sig_header))
+    is_dev     = settings.is_development
 
     if sig_header:
         expected = hmac.new(
@@ -112,6 +142,7 @@ async def email_inbound_webhook(
     email_from   = ""
     email_subject = ""
     email_received_at = datetime.utcnow()
+    email_body = ""
 
     if "multipart/form-data" in content_type:
         form = await request.form()
@@ -127,25 +158,36 @@ async def email_inbound_webhook(
                 else str(raw_msg_field).encode()
             )
             msg = email_lib.message_from_bytes(raw_bytes)
-            email_from    = msg.get("From", "")
+            email_from    = _decode_header_value(msg.get("From", ""))
             email_subject = _decode_header_value(msg.get("Subject", ""))
 
             for part in msg.walk():
                 if part.get_content_maintype() == "multipart":
                     continue
                 fname = part.get_filename()
+                if not fname and part.get_content_type() in ("text/plain", "text/html") and not email_body:
+                    payload = part.get_payload(decode=True) or b""
+                    charset = part.get_content_charset() or "utf-8"
+                    text = payload.decode(charset, errors="replace")
+                    email_body = _html_to_text(text) if part.get_content_type() == "text/html" else text
                 if fname:
+                    data = part.get_payload(decode=True) or b""
+                    inline = part.get_content_disposition() == "inline" or bool(part.get("Content-ID"))
+                    if _is_signature_image(part.get_content_type(), fname, data, inline=inline):
+                        logger.info("webhook: skipping embedded image '%s' (%d bytes)", fname, len(data))
+                        continue
                     attachments.append({
                         "filename":     _decode_header_value(fname),
                         "content_type": part.get_content_type(),
-                        "bytes":        part.get_payload(decode=True) or b"",
+                        "bytes":        data,
                     })
 
         # Mode B — separate form fields (SendGrid / Mailgun / Postman)
         else:
             logger.info("webhook: parsing Mode B (separate form fields)")
-            email_from    = str(form.get("from", form.get("sender", "")))
-            email_subject = str(form.get("subject", ""))
+            email_from    = _decode_header_value(str(form.get("from", form.get("sender", ""))))
+            email_subject = _decode_header_value(str(form.get("subject", "")))
+            email_body = str(form.get("text") or form.get("body-plain") or "") or _html_to_text(str(form.get("html") or ""))
             logger.info("webhook: from='%s'  subject='%s'", email_from, email_subject)
 
             idx = 1
@@ -167,6 +209,10 @@ async def email_inbound_webhook(
                     if ct == "application/octet-stream" and fn.lower().endswith(".pdf"):
                         ct = "application/pdf"
                         logger.info("webhook: overriding octet-stream → application/pdf for '%s'", fn)
+                    if _is_signature_image(ct, fn, data, inline=False):
+                        logger.info("webhook: skipping small image '%s' (%d bytes)", fn, len(data))
+                        idx += 1
+                        continue
                     attachments.append({
                         "filename":     fn,
                         "content_type": ct,
@@ -180,6 +226,7 @@ async def email_inbound_webhook(
         payload       = json.loads(raw_body)
         email_from    = payload.get("from", "")
         email_subject = payload.get("subject", "")
+        email_body = payload.get("text") or _html_to_text(payload.get("html") or "")
         for att in payload.get("attachments", []):
             attachments.append({
                 "filename":     att.get("filename", "attachment.pdf"),
@@ -190,6 +237,26 @@ async def email_inbound_webhook(
     logger.info("webhook: parsed %d attachment(s)", len(attachments))
 
     if not attachments:
+        from app.services.email_ingestion import is_court_notification
+
+        if email_body.strip() and is_court_notification(email_from, email_subject, email_body):
+            # A נט המשפט notice with no attachment: the notice itself is the news (decision
+            # given, hearing set). Keep it as a text document so the pipeline extracts the
+            # case number and deadlines and routes it to the case.
+            subject_part = re.sub(r'[\\/:*?"<>|]+', " ", email_subject or "")[:80].strip() or "הודעה"
+            doc = await email_ingestion_service.process_attachment(
+                db,
+                config=config,
+                filename=f"הודעת בית המשפט - {subject_part}.txt",
+                content_type="text/plain",
+                file_bytes=f"{email_subject}\n\n{email_body}".encode("utf-8"),
+                email_from=email_from,
+                email_subject=email_subject,
+                email_received_at=email_received_at,
+                allow_text=True,
+            )
+            logger.info("webhook: court notification without attachments ingested=%s", bool(doc))
+            return {"status": "ok", "processed": 1 if doc else 0, "court_notification": True}
         logger.info("webhook: no attachments found — returning no_attachments")
         return {"status": "no_attachments", "processed": 0}
 
@@ -229,7 +296,7 @@ async def email_inbound_webhook(
 @router.get("/", response_model=List[EmailConfigResponse])
 async def get_email_configs(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_tenant_context),
 ):
     result = await db.execute(
         select(EmailConfig).where(EmailConfig.user_id == current_user.id)
@@ -241,10 +308,10 @@ async def get_email_configs(
 async def create_email_config(
     config_in: EmailConfigCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(
-        RoleChecker([UserRole.ADMIN, UserRole.ORG_ADMIN, UserRole.LAWYER, UserRole.ASSISTANT])
-    ),
+    current_user: User = Depends(require_tenant_context),
 ):
+    if current_user.role not in TENANT_WRITE_ROLES:
+        raise HTTPException(status_code=403, detail="Operation not permitted")
     for _ in range(5):
         slug = _generate_slug(config_in.email_address)
         existing = await db.execute(
@@ -273,7 +340,7 @@ async def create_email_config(
 async def delete_email_config(
     config_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_tenant_context),
 ):
     config = await db.get(EmailConfig, config_id)
     if not config or config.user_id != current_user.id:
@@ -287,7 +354,7 @@ async def delete_email_config(
 async def toggle_email_config(
     config_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_tenant_context),
 ):
     config = await db.get(EmailConfig, config_id)
     if not config or config.user_id != current_user.id:

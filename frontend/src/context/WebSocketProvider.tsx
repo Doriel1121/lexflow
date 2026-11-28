@@ -3,36 +3,24 @@ import { useAuth } from "./AuthContext";
 import websocketManager from "../services/websocketManager";
 
 /**
- * WebSocket Provider - Initializes and manages the global WebSocket connection
- * Wraps the app so the connection persists across page navigation
+ * Opens the global WebSocket connection while the user is authenticated and
+ * closes it (without reconnecting) on logout. The connection persists across
+ * page navigation.
  */
 export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, mfaSetupRequired } = useAuth();
+  // Until org-enforced MFA is set up, tenant endpoints (incl. the WS ticket) answer 403.
+  const active = isAuthenticated && !mfaSetupRequired;
 
   useEffect(() => {
-    console.log("[WebSocketProvider] Auth state changed:", { isAuthenticated });
-
-    if (isAuthenticated) {
-      console.log(
-        "[WebSocketProvider] User authenticated, initializing WebSocket...",
-      );
-      const token = localStorage.getItem("access_token");
-      console.log("[WebSocketProvider] Token exists:", !!token);
+    if (active) {
       websocketManager.connect();
     } else {
-      console.log(
-        "[WebSocketProvider] User not authenticated, disconnecting WebSocket...",
-      );
       websocketManager.disconnect();
     }
-
-    // No cleanup - we want the connection to persist across component unmounts
-    return () => {
-      // Don't disconnect on unmount since this provider only unmounts when app exits
-    };
-  }, [isAuthenticated]);
+  }, [active]);
 
   return <>{children}</>;
 };

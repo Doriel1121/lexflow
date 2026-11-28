@@ -1,0 +1,20 @@
+target-version = "py311"
+line-length = 120
+extend-exclude = ["alembic/versions_legacy", ".venv"]
+
+[lint]
+# Pyflakes (real bugs: undefined names, use-before-assignment, ...) + syntax errors.
+select = ["E9", "F"]
+ignore = []
+
+[lint.per-file-ignores]
+# Model registry modules import for side effects (SQLAlchemy mapper registration).
+"app/db/base.py" = ["F401"]
+"app/db/models/__init__.py" = ["F401"]
+"app/db/base_class.py" = ["F401"]
+"app/db/models/base_class.py" = ["F401"]
+"**/__init__.py" = ["F401"]
+"app/api/deps.py" = ["F401", "F403"]
+"alembic/env.py" = ["F401", "E402"]
+"tests/**" = ["F401", "F811", "F841"]
+"scripts/**" = ["F401", "F841", "E402"]

@@ -61,7 +61,7 @@ export function OrgAdminOverview() {
       color:
         summary.overdue_deadlines > 0
           ? "text-red-600 bg-red-50"
-          : "text-slate-400 bg-slate-50",
+          : "text-slate-500 bg-slate-50",
     },
     {
       label: t("dashboardPage.dueIn7Days"),
@@ -76,7 +76,7 @@ export function OrgAdminOverview() {
       color:
         summary.unassigned_cases > 0
           ? "text-orange-600 bg-orange-50"
-          : "text-slate-400 bg-slate-50",
+          : "text-slate-500 bg-slate-50",
     },
     {
       label: t("dashboardPage.compliance"),
@@ -98,7 +98,7 @@ export function OrgAdminOverview() {
         >
           <div className="flex items-start justify-between">
             <div>
-              <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+              <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
                 {card.label}
               </p>
               <p className="text-2xl font-bold text-slate-800 mt-1">

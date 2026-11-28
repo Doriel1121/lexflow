@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.document import Document as DBDocument, document_tag_association
 from app.db.models.tag import Tag as DBTag
-from app.schemas.tag import TagCreate, TagUpdate
+from app.schemas.tag import TagUpdate
 
 logger = logging.getLogger(__name__)
 

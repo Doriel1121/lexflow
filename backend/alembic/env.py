@@ -40,6 +40,15 @@ if not db_url or not db_url.strip():
     )
 config.set_main_option("sqlalchemy.url", db_url)
 
+
+
+def include_object(obj, name, type_, reflected, compare_to):
+    """Indexes created with raw SQL in migrations (trigram, HNSW, functional, partial)
+    are not expressible on the models; don't report them as drift."""
+    if type_ == "index" and reflected and compare_to is None:
+        return False
+    return True
+
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode.
 
@@ -69,7 +78,8 @@ def do_run_migrations(connection):
     context.configure(
         connection=connection,
         target_metadata=target_metadata,
-        compare_type=True  # Enable type comparison for autogenerate
+        compare_type=True,  # Enable type comparison for autogenerate
+        include_object=include_object,
     )
 
     with context.begin_transaction():
@@ -96,10 +106,8 @@ async def run_migrations_online() -> None:
             poolclass=pool.NullPool,
         )
     except Exception as e:
-        raise ValueError(
-            f"Failed to create async engine with DATABASE_URL: {db_url}\n"
-            f"Error: {e}"
-        ) from e
+        # Never echo the URL: it contains the database password.
+        raise ValueError(f"Failed to create async engine from DATABASE_URL ({type(e).__name__})") from e
 
     try:
         async with connectable.connect() as connection:

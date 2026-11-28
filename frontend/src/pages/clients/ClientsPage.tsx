@@ -92,7 +92,7 @@ export const ClientsPage: React.FC = () => {
           </div>
         ) : (
           <div className="overflow-auto flex-1 min-h-0">
-            <table className="w-full text-left text-sm whitespace-nowrap">
+            <table className="w-full text-start text-sm whitespace-nowrap">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-medium">
                 <tr>
                   <th className="px-6 py-4">{t('clients.table.clientName')}</th>

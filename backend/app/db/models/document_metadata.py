@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Text, JSON
+from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, JSON
 # from sqlalchemy import ARRAY # Removed
 # from sqlalchemy.dialects.postgresql import JSONB # Removed for SQLite compatibility
 from sqlalchemy.orm import relationship

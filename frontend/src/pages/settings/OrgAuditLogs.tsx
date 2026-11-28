@@ -42,7 +42,7 @@ function UserCell({ log }: { log: AuditLog }) {
   return (
     <div className="flex items-center gap-2">
       {/* Avatar */}
-      <div className="h-7 w-7 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center text-[10px] font-bold shrink-0">
+      <div className="h-7 w-7 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center text-xs font-bold shrink-0">
         {initials}
       </div>
       <div className="min-w-0">
@@ -52,7 +52,7 @@ function UserCell({ log }: { log: AuditLog }) {
               {name}
             </p>
             {email && (
-              <p className="text-[11px] text-slate-400 truncate">{email}</p>
+              <p className="text-xs text-slate-400 truncate">{email}</p>
             )}
           </>
         ) : email ? (
@@ -133,19 +133,19 @@ export default function OrgAuditLogs() {
       <div className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden flex flex-col flex-1">
         <div className="p-4 border-b border-slate-200 shrink-0">
           <div className="relative max-w-sm">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+            <Search className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
             <input
               type="text"
               placeholder={t("auditLogs.searchPlaceholder")}
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 transition-all"
+              className="w-full ps-9 pe-4 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 transition-all"
             />
           </div>
         </div>
 
         <div className="overflow-y-auto flex-1">
-          <table className="w-full text-sm text-left">
+          <table className="w-full text-sm text-start">
             <thead className="bg-slate-50 text-slate-500 font-medium border-b border-slate-200 sticky top-0 z-10">
               <tr>
                 <th className="px-5 py-3">Timestamp</th>
@@ -232,7 +232,7 @@ export default function OrgAuditLogs() {
                         {log.http_method && (
                           <span
                             className={cn(
-                              "text-[10px] font-bold px-1.5 py-0.5 rounded uppercase",
+                              "text-xs font-bold px-1.5 py-0.5 rounded uppercase",
                               methodColor(log.http_method),
                             )}
                           >

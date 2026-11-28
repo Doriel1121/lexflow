@@ -1,33 +1,33 @@
-from typing import List, Annotated, Optional
+from typing import List, Optional
 import logging
-from pathlib import Path
-import asyncio
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, BackgroundTasks, Request
+from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, BackgroundTasks, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only, selectinload
 from sqlalchemy import or_, select, desc, func
 
-from app.db.session import AsyncSessionLocal
 
 from app.core.config import settings
-from app.core.dependencies import get_db, get_current_active_user, apply_user_org_filter, RoleChecker, verify_resource_access
+from app.core.dependencies import (
+    TENANT_WRITE_ROLES,
+    RoleChecker,
+    apply_user_org_filter,
+    ensure_same_org,
+    get_db,
+    verify_resource_access,
+)
 from app.db.models.user import User as DBUser, UserRole
 from app.schemas.document import DocumentCreate, DocumentUpdate, Document as DocumentSchema, DocumentDetail, DocumentListItem
-from app.schemas.tag import Tag as TagSchema, TagCreate
 from app.schemas.summary import SummaryCreate, Summary as SummarySchema # Import Summary Schemas
 from app.schemas.document_metadata import DocumentMetadata as DocumentMetadataSchema, DocumentMetadataCreate
 from app.crud.document import document_crud
 from app.crud.tag import crud_tag
 from app.crud.summary import crud_summary # Import CRUD for Summary
 from app.crud.document_metadata import crud_document_metadata
-from app.db.models.user import User as DBUser
 from app.db.models.document import Document as DBDocument, DocumentChunk, DocumentProcessingStatus
 from app.db.models.tag import Tag as DBTag
 from app.services.llm import llm_service # Import LLM Service for summary generation
 from app.services.metadata_extraction import metadata_extraction_service
 from app.services.audit import log_audit
-from app.services.smart_router import smart_router
-from app.services.document_processing_task import document_processing_service
 from app.services.smart_collections import smart_collections_service
 
 logger = logging.getLogger(__name__)
@@ -67,192 +67,144 @@ async def get_recent_documents(
 @router.post("/", response_model=DocumentSchema, status_code=status.HTTP_201_CREATED)
 async def upload_document(
     file: UploadFile,
-    background_tasks: BackgroundTasks,
     request: Request,
     case_id: Optional[int] = None,
     db: AsyncSession = Depends(get_db),
-    current_user: DBUser = Depends(RoleChecker([UserRole.ADMIN, UserRole.ORG_ADMIN, UserRole.LAWYER, UserRole.ASSISTANT])),
+    current_user: DBUser = Depends(RoleChecker(TENANT_WRITE_ROLES)),
 ):
-    """
-    Upload a new document instantly and trigger async OCR + AI analysis.
+    """Upload a document and queue OCR + AI analysis.
 
-    Processing flow:
-      1. Save file to disk.
-      2. Insert a placeholder Document row (status=PENDING) — returned immediately.
-      3. Try to queue a Celery task (optional fast-path).
-      4. If Celery is unavailable, fall back to a FastAPI BackgroundTask.
-    The UI polls GET /{id}/status to track progress.
+    The file is streamed to tenant-prefixed object storage (size-limited,
+    content-checked, hashed, optionally malware-scanned), a PENDING row is created
+    and processing is queued. The UI follows progress via WebSocket events and
+    ``GET /{id}/status``.
     """
-    import traceback as tb
-    from app.services.storage import storage_service
     from app.db.models.case import Case as DBCase
+    from app.services import document_queue
+    from app.services.storage import display_filename, storage_service
 
+    org_id = current_user.organization_id
+    if case_id:
+        ensure_same_org(await db.get(DBCase, case_id), current_user, label="Case")
+
+    from app.services.fairness import backlog_size
+
+    if await backlog_size(db, org_id) >= settings.ORG_MAX_DOCUMENT_BACKLOG:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Your firm has many documents waiting to be processed. Please try again in a few minutes.",
+            headers={"Retry-After": "120"},
+        )
+
+    stored = await storage_service.store_upload(file, organization_id=org_id, category="docs")
+
+    document_in = DocumentCreate(
+        filename=display_filename(file.filename),
+        s3_url=storage_service.reference_for(stored.key),
+        case_id=case_id or None,
+        content=None,
+        classification="Pending Analysis",
+        language=None,
+        page_count=0,
+    )
     try:
-        # ── Validate case if provided ──────────────────────────────────────
-        target_org_id = current_user.organization_id
-        if case_id and case_id != 0:
-            case = await db.get(DBCase, case_id)
-            if not case:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail=f"Case {case_id} not found",
-                )
-            # Ensure document inherits the case's organization_id
-            if case.organization_id:
-                target_org_id = case.organization_id
-
-        # ── Save file ──────────────────────────────────────────────────────
-        upload_path = (
-            f"cases/{case_id}/documents" if case_id and case_id != 0
-            else "inbox/unprocessed"
-        )
-        # upload_file returns (url, file_path_or_key)
-        # - For local storage: (url, Path object)
-        # - For R2: (url, s3_key string)
-        s3_url, file_location = await storage_service.upload_file(file, upload_path)
-
-        # For R2, file_location is the S3 key; for local storage, it's a Path
-        # Store the S3 URL in the database (works for both)
-        # For file_path passed to processing: if local storage, convert Path to str
-        if isinstance(file_location, Path):
-            file_path_for_processing = str(file_location)
-        else:
-            # It's an S3 key from R2
-            file_path_for_processing = file_location
-
-        # Decide which processing flow to use
-        def _select_processing_flow(file_path_value: str) -> str:
-            mode = (settings.DOCUMENT_PROCESSING_MODE or "auto").strip().lower()
-            if mode in ("celery", "background"):
-                return mode
-
-            # Auto mode: route by file size
-            # For R2, we can't easily get file size without downloading, so default to celery
-            if settings.R2_ENABLED:
-                return "celery"
-            
-            try:
-                size_bytes = Path(file_path_value).stat().st_size
-            except Exception:
-                size_bytes = None
-
-            if size_bytes is None:
-                return "celery"
-
-            min_mb = settings.DOCUMENT_PROCESSING_CELERY_MIN_MB or 0
-            return "celery" if size_bytes >= (min_mb * 1024 * 1024) else "background"
-
-        processing_flow = _select_processing_flow(file_path_for_processing)
-
-        # ── Create DB placeholder ──────────────────────────────────────────
-        document_in = DocumentCreate(
-            filename=file.filename or "unknown",
-            s3_url=s3_url,
-            case_id=case_id if case_id and case_id != 0 else None,
-            content=None,              # will be filled by background processing
-            classification="Pending Analysis",
-            language=None,
-            page_count=0,
-        )
         document = await document_crud.create(
-            db, document_in, current_user.id, target_org_id
+            db,
+            document_in,
+            current_user.id,
+            org_id,
+            storage_key=stored.key,
+            content_sha256=stored.sha256,
+            file_size_bytes=stored.size,
+            commit=False,
         )
-        document_id = document.id
         skip_processing = (
             settings.ENABLE_TEST_UPLOAD_BYPASS
-            and request.headers.get("X-LexFlow-Test-Skip-Processing", "").lower()
-            in {"1", "true", "yes"}
+            and not settings.is_production_like
+            and request.headers.get("X-LexFlow-Test-Skip-Processing", "").lower() in {"1", "true", "yes"}
         )
         if skip_processing:
             document.processing_status = DocumentProcessingStatus.COMPLETED
             document.processing_stage = "test_upload_bypass"
             document.processing_progress = 100.0
             document.ai_health = {"test_upload_bypass": True}
-        await db.commit()  # ✅ Explicit commit after creation
-        logger.info(f"[Doc {document_id}] Created placeholder document.")
-
-        # ── Queue processing ───────────────────────────────────────────────
-        celery_queued = False
-        if skip_processing:
-            logger.info(f"[Doc {document_id}] Processing skipped by explicit test bypass header.")
-        elif processing_flow == "celery":
-            try:
-                from app.workers.document_tasks import process_document_pipeline
-                from app.core.celery import safe_task_delay
-                safe_task_delay(
-                    process_document_pipeline,
-                    document_id=document_id,
-                    file_path=file_path_for_processing,
-                    user_id=current_user.id,
-                    organization_id=target_org_id,
-                )
-                celery_queued = True
-                logger.info(f"[Doc {document_id}] Queued via Celery.")
-            except Exception as celery_err:
-                logger.warning(
-                    f"[Doc {document_id}] Celery unavailable ({celery_err}) — falling back to BackgroundTask.",
-                )
-
-        if not celery_queued and not skip_processing:
-            # Always-available fallback: Use asyncio.create_task() for async function
-            # Db session is created within the background task itself
-            background_tasks.add_task(
-                document_processing_service.process_document_background,
-                document_id=document_id,
-                file_path=file_path_for_processing,
-                user_id=current_user.id,
-                organization_id=target_org_id,
-            )
-            logger.info(f"[Doc {document_id}] Queued via BackgroundTask.")
-
-        # ── Audit log (non-fatal, separate session) ────────────────────────
-        try:
-            # Use new session for audit to avoid corrupting main session
-            async with AsyncSessionLocal() as audit_db:
-                await log_audit(
-                    db=audit_db,
-                    event_type="document_upload",
-                    organization_id=target_org_id,
-                    user_id=current_user.id,
-                    resource_type="document",
-                    resource_id=str(document_id),
-                    metadata_json={"filename": document.filename},
-                )
-                await audit_db.commit()
-                logger.info(f"[Doc {document_id}] Audit logged.")
-        except Exception as audit_err:
-            logger.warning(f"[Doc {document_id}] Audit log failed (non-fatal): {audit_err}")
-            # Don't fail the upload if audit fails
-
-        # ── Return document (fresh query, fresh session) ───────────────────
-        # Create a brand new session to avoid "transaction aborted" issues
-        try:
-            async with AsyncSessionLocal() as fresh_db:
-                result = await fresh_db.execute(
-                    select(DBDocument)
-                    .options(
-                        selectinload(DBDocument.tags),
-                        selectinload(DBDocument.summary),
-                        selectinload(DBDocument.document_metadata)
-                    )
-                    .filter(DBDocument.id == document_id)
-                )
-                fetched_doc = result.scalars().first()
-                if fetched_doc:
-                    logger.info(f"[Doc {document_id}] Returning fetched document.")
-                    return fetched_doc
-        except Exception as fetch_err:
-            logger.warning(f"[Doc {document_id}] Fresh fetch failed: {fetch_err}")
-            # Fallback: return the object we already have
-            # It has the correct data even if we can't refetch
-            logger.info(f"[Doc {document_id}] Returning cached document object.")
-            return document
-
-    except HTTPException:
+            run_id = None
+        else:
+            run_id = document_queue.prepare_run(document)
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        await storage_service.delete(stored.key)  # don't orphan the object
         raise
-    except Exception as e:
-        logger.error("UPLOAD ENDPOINT CRASHED:\n%s", tb.format_exc())
-        raise HTTPException(status_code=500, detail=f"Upload failed: {str(e)}")
+
+    document_id = document.id
+    if run_id:
+        document_queue.dispatch(
+            document_id,
+            file_ref=stored.key,
+            user_id=current_user.id,
+            organization_id=org_id,
+            run_id=run_id,
+        )
+
+    await log_audit(
+        db=db,
+        event_type="document_upload",
+        organization_id=org_id,
+        user_id=current_user.id,
+        resource_type="document",
+        resource_id=str(document_id),
+        metadata_json={"size": stored.size, "sha256": stored.sha256[:16]},
+    )
+
+    result = await db.execute(
+        select(DBDocument)
+        .options(
+            selectinload(DBDocument.tags),
+            selectinload(DBDocument.summary),
+            selectinload(DBDocument.document_metadata),
+        )
+        .filter(DBDocument.id == document_id)
+    )
+    return result.scalars().first()
+
+
+@router.get("/{document_id}/download-url")
+async def get_document_download_url(
+    document_id: int,
+    disposition: str = "attachment",
+    db: AsyncSession = Depends(get_db),
+    current_user: DBUser = Depends(RoleChecker(list(UserRole))),
+):
+    """Short-lived URL to view (``disposition=inline``) or download the original file.
+    Every issuance is audited."""
+    from app.core.security import create_download_token
+    from app.services.storage import resolve_document_key, safe_filename, storage_service
+
+    document = await db.get(DBDocument, document_id)
+    verify_resource_access(document, current_user)
+    key = resolve_document_key(document)
+    if not key:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not available")
+
+    disposition = "inline" if disposition == "inline" else "attachment"
+    ttl = settings.SIGNED_URL_TTL_SECONDS
+    filename = safe_filename(document.filename, default=f"document-{document.id}")
+    url = await storage_service.presigned_url(key, filename=filename, disposition=disposition, ttl=ttl)
+    if url is None:  # local storage: stream through the API with a signed token
+        token = create_download_token(document_id=document.id, user_id=current_user.id, disposition=disposition)
+        url = f"{settings.PUBLIC_API_URL}/v1/files/{token}"
+
+    await log_audit(
+        db=db,
+        event_type="document_view" if disposition == "inline" else "document_download",
+        organization_id=current_user.organization_id,
+        user_id=current_user.id,
+        resource_type="document",
+        resource_id=str(document.id),
+        metadata_json={},
+    )
+    return {"url": url, "filename": filename, "expires_in": ttl}
 
 
 @router.get("/{document_id}/status")
@@ -279,6 +231,7 @@ async def get_document_status(
         "total_chunks": document.total_chunks,
         "embedding_failed_count": document.embedding_failed_count or 0,
         "ai_health": document.ai_health or {},
+        "failure_reason": document.failure_reason,
     }
 
 @router.get("/", response_model=List[DocumentListItem])
@@ -303,7 +256,7 @@ async def read_documents(
         load_only(
             DBDocument.id,
             DBDocument.filename,
-            DBDocument.s3_url,
+            DBDocument.failure_reason,
             DBDocument.case_id,
             DBDocument.classification,
             DBDocument.language,
@@ -338,7 +291,7 @@ async def read_documents(
     query = query.order_by(
         desc(DBDocument.created_at),
         desc(DBDocument.id),
-    ).offset(skip).limit(safe_limit)
+    ).offset(max(0, skip)).limit(safe_limit)
     
     result = await db.execute(query)
     documents = result.scalars().all()
@@ -417,9 +370,8 @@ async def search_documents_semantic(
     Perform a Semantic Search across all indexed document chunks.
     Routes to the PgVector similarity endpoint.
     """
-    from sqlalchemy import case, select
     from app.db.models.document import DocumentChunk
-    
+
     # 1. Generate an embedding vector for the user's search string
     from app.services.ai_utils import valid_embedding
 
@@ -439,53 +391,43 @@ async def search_documents_semantic(
             detail="Semantic search is unavailable (embedding service inactive or failed).",
         )
         
-    # 2. Search Postgres using cosine distance and keep each document's best chunk.
+    # 2. Nearest chunks by cosine distance, scoped to the tenant. Ordering ONLY by the
+    #    distance lets Postgres use the HNSW index; lexical boosting happens afterwards.
     distance = DocumentChunk.embedding.cosine_distance(query_vector)
     safe_limit = max(1, min(limit, 100))
     candidate_limit = max(safe_limit * 8, 50)
     threshold = max(0.0, threshold)
-    search_pattern = f"%{query.strip()}%"
-    lexical_rank = case(
-        (DocumentChunk.text_content.ilike(search_pattern), 0),
-        (DBDocument.filename.ilike(search_pattern), 1),
-        (DBDocument.content.ilike(search_pattern), 2),
-        else_=3,
-    )
 
-    stmt = (
-        select(DBDocument, DocumentChunk.text_content, distance.label("distance"))
-        .join(DocumentChunk, DBDocument.id == DocumentChunk.document_id)
+    nearest = (
+        select(DocumentChunk.document_id, DocumentChunk.text_content, distance.label("distance"))
+        .join(DBDocument, DBDocument.id == DocumentChunk.document_id)
         .where(DocumentChunk.embedding.isnot(None))
-        .where(distance <= threshold)
-        .options(
-            load_only(
-                DBDocument.id,
-                DBDocument.filename,
-                DBDocument.s3_url,
-                DBDocument.case_id,
-                DBDocument.classification,
-                DBDocument.language,
-                DBDocument.page_count,
-                DBDocument.processing_status,
-                DBDocument.processing_stage,
-                DBDocument.processing_progress,
-                DBDocument.processed_chunks,
-                DBDocument.total_chunks,
-                DBDocument.embedding_failed_count,
-                DBDocument.ai_health,
-                DBDocument.uploaded_by_user_id,
-                DBDocument.created_at,
-                DBDocument.updated_at,
-            ),
-            selectinload(DBDocument.tags),
-        )
     )
-    
-    stmt = apply_user_org_filter(stmt, DBDocument, user_id, user_org_id, user_role)
-    stmt = stmt.order_by(lexical_rank, distance).limit(candidate_limit)
-    
-    result = await db.execute(stmt)
-    return _dedupe_ranked_documents(result.all(), safe_limit)
+    nearest = apply_user_org_filter(nearest, DBDocument, user_id, user_org_id, user_role)
+    nearest = nearest.order_by(distance).limit(candidate_limit)
+    from app.services.vector_search import tune_vector_search
+
+    await tune_vector_search(db)
+    rows = [r for r in (await db.execute(nearest)).all() if r.distance is not None and r.distance <= threshold]
+    if not rows:
+        return []
+
+    needle = query.strip().lower()
+    best: dict[int, tuple[int, float]] = {}
+    for doc_id, chunk_text, dist in rows:
+        lexical = 0 if needle and needle in (chunk_text or "").lower() else 1
+        score = (lexical, float(dist))
+        if doc_id not in best or score < best[doc_id]:
+            best[doc_id] = score
+    ordered_ids = [doc_id for doc_id, _ in sorted(best.items(), key=lambda kv: kv[1])][:safe_limit]
+
+    docs_res = await db.execute(
+        select(DBDocument)
+        .options(selectinload(DBDocument.tags))
+        .where(DBDocument.id.in_(ordered_ids))
+    )
+    by_id = {d.id: d for d in docs_res.scalars().all()}
+    return [by_id[i] for i in ordered_ids if i in by_id]
 
 
 @router.get("/{document_id}", response_model=DocumentDetail)
@@ -503,7 +445,7 @@ async def read_document_by_id(
             load_only(
                 DBDocument.id,
                 DBDocument.filename,
-                DBDocument.s3_url,
+                DBDocument.failure_reason,
                 DBDocument.case_id,
                 DBDocument.classification,
                 DBDocument.language,
@@ -537,15 +479,18 @@ async def update_document(
     document_id: int,
     document_in: DocumentUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: DBUser = Depends(RoleChecker([UserRole.ADMIN, UserRole.ORG_ADMIN, UserRole.LAWYER, UserRole.ASSISTANT])),
+    current_user: DBUser = Depends(RoleChecker(TENANT_WRITE_ROLES)),
 ):
     document = await document_crud.get(db, document_id)
     if not document:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
     verify_resource_access(document, current_user)
+    if document_in.case_id is not None:
+        from app.db.models.case import Case as DBCase
 
-    document = await document_crud.update(db, document_id, document_in)
-    # Optional: Add authorization check
+        ensure_same_org(await db.get(DBCase, document_in.case_id), current_user, label="Case")
+
+    await document_crud.update(db, document_id, document_in)
     
     # Audit Log
     await log_audit(
@@ -555,39 +500,38 @@ async def update_document(
         user_id=current_user.id,
         resource_type="document",
         resource_id=str(document.id),
-        metadata_json={"changes": document_in.model_dump(exclude_unset=True)}
+        metadata_json={"fields": sorted(document_in.model_dump(exclude_unset=True))}
     )
-    
-    return document
+    # Re-fetch with relationships eagerly loaded (refresh() leaves them lazy, which
+    # cannot be loaded during async response serialization).
+    return await document_crud.get(db, document_id)
 
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_document(
     document_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: DBUser = Depends(RoleChecker([UserRole.ADMIN, UserRole.ORG_ADMIN, UserRole.LAWYER, UserRole.ASSISTANT])),
+    current_user: DBUser = Depends(RoleChecker(TENANT_WRITE_ROLES)),
 ):
-    from app.services.storage import storage_service
+    """Delete a document. DB rows (chunks, embeddings, summary, metadata) go immediately
+    so nothing stays searchable; the stored file is removed via a retried outbox."""
+    from app.db.models.document import StorageDeletion
+    from app.services.storage import resolve_document_key, storage_service
 
-    document = await document_crud.get(db, document_id)
-    if not document:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    document = await db.get(DBDocument, document_id)
     verify_resource_access(document, current_user)
 
-    # Save URL before deleting DB row (cascade will wipe it)
-    s3_url = document.s3_url
+    key = resolve_document_key(document)
+    deletion = None
+    if key:
+        deletion = StorageDeletion(storage_key=key, organization_id=document.organization_id)
+        db.add(deletion)
+    await db.delete(document)
+    await db.commit()
 
-    await document_crud.delete(db, document_id)
+    if deletion is not None and await storage_service.delete(key):
+        await db.delete(deletion)
+        await db.commit()
 
-    # Delete the physical file from disk (best-effort — never fail the request)
-    if s3_url:
-        deleted = await storage_service.delete_file_by_url(s3_url)
-        if deleted:
-            logger.info("[Doc %d] Physical file deleted: %s", document_id, s3_url)
-        else:
-            logger.warning("[Doc %d] File not found on disk (already deleted?): %s",
-                          document_id, s3_url)
-
-    # Audit Log
     await log_audit(
         db=db,
         event_type="document_delete",
@@ -600,44 +544,11 @@ async def delete_document(
     return
 
 
-@router.post("/{document_id}/ocr", response_model=DocumentSchema)
-async def trigger_document_ocr(
-    document_id: int,
-    db: AsyncSession = Depends(get_db),
-    current_user: DBUser = Depends(RoleChecker([UserRole.ADMIN, UserRole.ORG_ADMIN, UserRole.LAWYER, UserRole.ASSISTANT])),
-):
-    """
-    Re-extract text from document.
-    """
-    from app.services.ocr import ocr_service
-    from pathlib import Path
-    
-    document = await document_crud.get(db, document_id)
-    if not document:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
-    verify_resource_access(document, current_user)
-    
-    # Get file path
-    file_path = Path("/app/backend/uploads") / f"cases/{document.case_id}" / document.filename
-    
-    # Extract text
-    ocr_result = await ocr_service.extract_text_from_file(str(file_path))
-    extracted_content = ocr_result["text"]
-    language = ocr_result["language"]
-    page_count = ocr_result.get("page_count", 0)
-    
-    document.content = extracted_content
-    document.language = language
-    document.page_count = page_count
-    await db.commit()
-    await db.refresh(document)
-    return document
-
 @router.post("/{document_id}/classify", response_model=DocumentSchema)
 async def classify_document(
     document_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: DBUser = Depends(RoleChecker([UserRole.ADMIN, UserRole.ORG_ADMIN, UserRole.LAWYER, UserRole.ASSISTANT])),
+    current_user: DBUser = Depends(RoleChecker(TENANT_WRITE_ROLES)),
 ):
     """
     Deprecated: classification is set during document processing from AI document_type.
@@ -686,17 +597,17 @@ async def add_tag_to_document(
     document_id: int,
     tag_name: str, # Allow creating new tag or using existing by name
     db: AsyncSession = Depends(get_db),
-    current_user: DBUser = Depends(RoleChecker([UserRole.ADMIN, UserRole.ORG_ADMIN, UserRole.LAWYER, UserRole.ASSISTANT])),
+    current_user: DBUser = Depends(RoleChecker(TENANT_WRITE_ROLES)),
 ):
     document = await document_crud.get(db, document_id)
     if not document:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
     verify_resource_access(document, current_user)
 
-    tag = await crud_tag.get_by_name(db, tag_name)
-    if not tag:
-        tag_in = TagCreate(name=tag_name)
-        tag = await crud_tag.create(db, tag_in)
+    tag_name = (tag_name or "").strip()
+    if not tag_name or len(tag_name) > 100:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid tag name")
+    tag = await crud_tag.find_or_create(db, tag_name, organization_id=current_user.organization_id)
     
     document = await document_crud.add_tag_to_document(db, document_id, tag.id)
     if not document:
@@ -708,7 +619,7 @@ async def remove_tag_from_document(
     document_id: int,
     tag_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: DBUser = Depends(RoleChecker([UserRole.ADMIN, UserRole.ORG_ADMIN, UserRole.LAWYER, UserRole.ASSISTANT])),
+    current_user: DBUser = Depends(RoleChecker(TENANT_WRITE_ROLES)),
 ):
     document = await document_crud.get(db, document_id)
     if not document:
@@ -720,57 +631,11 @@ async def remove_tag_from_document(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document or Tag not found")
     return document
 
-# Tags CRUD operations (optional, can be separate endpoint or managed through documents)
-@router.post("/tags/", response_model=TagSchema, status_code=status.HTTP_201_CREATED)
-async def create_tag(
-    tag_in: TagCreate,
-    db: AsyncSession = Depends(get_db),
-    current_user: DBUser = Depends(RoleChecker([UserRole.ADMIN, UserRole.ORG_ADMIN, UserRole.LAWYER, UserRole.ASSISTANT])),
-):
-    """
-    Create a new tag.
-    """
-    existing_tag = await crud_tag.get_by_name(db, tag_in.name)
-    if existing_tag:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Tag with this name already exists",
-        )
-    tag = await crud_tag.create(db, tag_in)
-    return tag
-
-@router.get("/tags/", response_model=List[TagSchema])
-async def read_tags(
-    db: AsyncSession = Depends(get_db),
-    skip: int = 0,
-    limit: int = 100,
-    current_user: DBUser = Depends(RoleChecker(list(UserRole))),
-):
-    """
-    Retrieve tags.
-    """
-    tags = await crud_tag.get_multi(db, skip=skip, limit=limit)
-    return tags
-
-@router.delete("/tags/{tag_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_tag(
-    tag_id: int,
-    db: AsyncSession = Depends(get_db),
-    current_user: DBUser = Depends(RoleChecker([UserRole.ADMIN, UserRole.ORG_ADMIN, UserRole.LAWYER, UserRole.ASSISTANT])),
-):
-    """
-    Delete a tag.
-    """
-    tag = await crud_tag.delete(db, tag_id)
-    if not tag:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tag not found")
-    return
-
 @router.post("/{document_id}/summarize", response_model=SummarySchema, status_code=status.HTTP_201_CREATED)
 async def trigger_document_summary(
     document_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: DBUser = Depends(RoleChecker([UserRole.ADMIN, UserRole.ORG_ADMIN, UserRole.LAWYER, UserRole.ASSISTANT])),
+    current_user: DBUser = Depends(RoleChecker(TENANT_WRITE_ROLES)),
 ):
     """
     Trigger AI-based summarization for a document.
@@ -991,11 +856,11 @@ async def get_document_intelligence(
         "ai_health": document.ai_health or {},
     }
 
-@router.post("/{document_id}/extract-metadata", response_model=DocumentMetadataSchema)
+@router.post("/{document_id}/extract-metadata", response_model=DocumentMetadataSchema, status_code=status.HTTP_201_CREATED)
 async def extract_document_metadata(
     document_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: DBUser = Depends(RoleChecker([UserRole.ADMIN, UserRole.ORG_ADMIN, UserRole.LAWYER, UserRole.ASSISTANT])),
+    current_user: DBUser = Depends(RoleChecker(TENANT_WRITE_ROLES)),
 ):
     """
     Extract and store metadata from document text.
@@ -1030,14 +895,24 @@ async def extract_document_metadata(
     else:
         metadata = await crud_document_metadata.create(db, metadata_in)
 
-    return metadata
+    # Same normalized shape as GET /{id}/metadata so clients handle one format.
+    return {
+        "id": metadata.id,
+        "document_id": metadata.document_id,
+        "dates": _normalise_dates(metadata.dates),
+        "entities": _normalise_entities(metadata.entities),
+        "amounts": _normalise_amounts(metadata.amounts),
+        "case_numbers": metadata.case_numbers or [],
+        "created_at": metadata.created_at,
+        "updated_at": metadata.updated_at,
+    }
 
 
 @router.post("/{document_id}/assign-collections", status_code=status.HTTP_200_OK)
 async def assign_document_to_collections(
     document_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: DBUser = Depends(RoleChecker([UserRole.ADMIN, UserRole.ORG_ADMIN, UserRole.LAWYER, UserRole.ASSISTANT])),
+    current_user: DBUser = Depends(RoleChecker(TENANT_WRITE_ROLES)),
 ):
     """
     Manually trigger Smart Collections routing for a document that already has content.
@@ -1080,7 +955,7 @@ async def assign_document_to_collections(
 @router.post("/assign-collections-bulk", status_code=status.HTTP_200_OK)
 async def bulk_assign_collections(
     db: AsyncSession = Depends(get_db),
-    current_user: DBUser = Depends(RoleChecker([UserRole.ADMIN, UserRole.ORG_ADMIN, UserRole.LAWYER])),
+    current_user: DBUser = Depends(RoleChecker([UserRole.ORG_ADMIN, UserRole.LAWYER])),
     background_tasks: BackgroundTasks = None,
 ):
     """
@@ -1112,6 +987,10 @@ async def bulk_assign_collections(
         if not any(getattr(t, "category", None) in COLLECTION_CATEGORIES for t in d.tags)
     ]
 
+    BULK_LIMIT = 50  # bounded work per request; call again for the rest
+    remaining = max(0, len(docs_needing_sync) - BULK_LIMIT)
+    docs_needing_sync = docs_needing_sync[:BULK_LIMIT]
+
     processed = 0
     for doc in docs_needing_sync:
         try:
@@ -1122,78 +1001,56 @@ async def bulk_assign_collections(
             await smart_collections_service.route_document_to_collections(db, doc, ai_analysis)
             processed += 1
         except Exception as e:
-            # Don't let one failure stop the batch
-            pass
+            logger.warning("[Doc %s] Collection sync failed: %s", doc.id, type(e).__name__)
 
     return {
         "total_documents": len(all_docs),
         "synced": processed,
-        "already_categorized": len(all_docs) - len(docs_needing_sync),
+        "remaining": remaining,
+        "already_categorized": len(all_docs) - len(docs_needing_sync) - remaining,
     }
 
 
 @router.post("/retry-ai-analysis/{document_id}", status_code=status.HTTP_200_OK)
 async def retry_ai_analysis(
     document_id: int,
-    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
-    current_user: DBUser = Depends(RoleChecker([UserRole.ADMIN, UserRole.ORG_ADMIN, UserRole.LAWYER, UserRole.ASSISTANT])),
+    current_user: DBUser = Depends(RoleChecker(TENANT_WRITE_ROLES)),
 ):
-    """
-    Retry AI analysis for a document that was completed without AI (due to quota or errors).
-    """
-    document = await document_crud.get(db, document_id)
-    if not document:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
-    
+    """Re-run processing for a document (failed, partial, or completed without AI).
+    Rejected while a run is actively making progress, so double clicks never pay twice."""
+    from datetime import datetime, timedelta
+
+    from app.services import document_queue
+    from app.services.storage import resolve_document_key
+
+    document = await db.get(DBDocument, document_id)
     verify_resource_access(document, current_user)
-    
-    if not document.content:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Document has no content to analyze"
-        )
-    
-    # Reset processing status
-    document.processing_status = DocumentProcessingStatus.PROCESSING
-    document.processing_stage = "retrying_ai_analysis"
-    document.processing_progress = 10.0
+
+    heartbeat = document.last_heartbeat_at or document.updated_at
+    active = document.processing_status in (DocumentProcessingStatus.PROCESSING, DocumentProcessingStatus.PENDING)
+    if active and heartbeat and heartbeat > datetime.utcnow() - timedelta(minutes=10):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This document is already being processed.")
+
+    key = resolve_document_key(document)
+    if not key:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="The original file is no longer available.")
+
+    document.processing_attempts = 0
+    run_id = document_queue.prepare_run(document, stage="retry_queued")
     await db.commit()
-    
-    # Queue the processing task again
-    from app.workers.document_tasks import process_document_pipeline
-    from app.core.celery import safe_task_delay
-    from app.services.storage import storage_service
-    
-    try:
-        # Get file path
-        file_path = await storage_service.get_file_path(
-            f"inbox/unprocessed/{document.filename}" if not document.case_id 
-            else f"cases/{document.case_id}/documents/{document.filename}"
-        )
-        
-        safe_task_delay(
-            process_document_pipeline,
-            document_id=document.id,
-            file_path=str(file_path),
-            user_id=current_user.id,
-            organization_id=document.organization_id
-        )
-        
-        return {
-            "message": "AI analysis queued for retry",
-            "document_id": document_id,
-            "status": "processing"
-        }
-    except Exception as e:
-        logger.error(f"Failed to queue retry for document {document_id}: {e}")
-        document.processing_status = DocumentProcessingStatus.FAILED
-        document.processing_stage = "retry_queue_failed"
-        await db.commit()
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to queue retry: {str(e)}"
-        )
+    queued = document_queue.dispatch(
+        document.id,
+        file_ref=key,
+        user_id=current_user.id,
+        organization_id=document.organization_id,
+        run_id=run_id,
+    )
+    return {
+        "message": "Processing queued" if queued else "Processing will start shortly",
+        "document_id": document_id,
+        "status": "pending",
+    }
 
 
 @router.post("/reconcile-embedding/{document_id}", status_code=status.HTTP_200_OK)
@@ -1201,7 +1058,7 @@ async def reconcile_embedding(
     document_id: int,
     db: AsyncSession = Depends(get_db),
     current_user: DBUser = Depends(
-        RoleChecker([UserRole.ADMIN, UserRole.ORG_ADMIN, UserRole.LAWYER, UserRole.ASSISTANT])
+        RoleChecker(TENANT_WRITE_ROLES)
     ),
 ):
     """

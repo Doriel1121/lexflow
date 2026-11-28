@@ -15,9 +15,13 @@ import {
 } from "lucide-react";
 import api from "../services/api";
 import { GlobalSearchResult } from "../types";
+import { openDocumentInNewTab } from "../services/documents";
+import { useSnackbar } from "../context/SnackbarContext";
+import { getApiErrorMessage } from "../lib/apiError";
 
 const SearchPage: React.FC = () => {
   const { t } = useTranslation();
+  const { showSnackbar } = useSnackbar();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const urlQuery = searchParams.get("q") || "";
@@ -78,10 +82,10 @@ const SearchPage: React.FC = () => {
       <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
         <form onSubmit={handleSubmit} className="flex gap-3">
           <div className="relative flex-1">
-            <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-slate-400" />
+            <Search className="absolute start-4 top-1/2 -translate-y-1/2 h-5 w-5 text-slate-500" />
             <input
               type="text"
-              className="w-full pl-12 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all"
+              className="w-full ps-12 pe-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all"
               placeholder={t("searchPage.searchPlaceholder")}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -125,7 +129,7 @@ const SearchPage: React.FC = () => {
           {results.clients.length > 0 && (
             <div className="flex flex-col gap-4">
               <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                <h2 className="text-sm font-bold text-slate-400 uppercase tracking-wider flex items-center gap-2">
+                <h2 className="text-sm font-bold text-slate-500 uppercase tracking-wider flex items-center gap-2">
                   <Users className="h-4 w-4" />
                   {t("searchPage.clients")} ({results.clients.length})
                 </h2>
@@ -152,7 +156,7 @@ const SearchPage: React.FC = () => {
                           </p>
                         </div>
                       </div>
-                      <ChevronRight className="h-4 w-4 text-slate-300 group-hover:text-primary transition-colors" />
+                      <ChevronRight className="h-4 w-4 text-slate-500 group-hover:text-primary transition-colors rtl:rotate-180" aria-hidden="true" />
                     </div>
                   </div>
                 ))}
@@ -164,7 +168,7 @@ const SearchPage: React.FC = () => {
           {results.cases.length > 0 && (
             <div className="flex flex-col gap-4">
               <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                <h2 className="text-sm font-bold text-slate-400 uppercase tracking-wider flex items-center gap-2">
+                <h2 className="text-sm font-bold text-slate-500 uppercase tracking-wider flex items-center gap-2">
                   <Briefcase className="h-4 w-4" />
                   {t("searchPage.cases")} ({results.cases.length})
                 </h2>
@@ -186,7 +190,7 @@ const SearchPage: React.FC = () => {
                         </h3>
                         <div className="flex items-center gap-2 mt-1">
                           <span
-                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
+                            className={`text-xs font-bold px-1.5 py-0.5 rounded-full ${
                               caseItem.status?.toLowerCase() === "open"
                                 ? "bg-green-100 text-green-700"
                                 : "bg-slate-100 text-slate-600"
@@ -194,14 +198,14 @@ const SearchPage: React.FC = () => {
                           >
                             {caseItem.status}
                           </span>
-                          <span className="text-xs text-slate-400">
+                          <span className="text-xs text-slate-500">
                             {t("searchPage.created")}{" "}
                             {new Date(caseItem.created_at).toLocaleDateString()}
                           </span>
                         </div>
                       </div>
                     </div>
-                    <ChevronRight className="h-4 w-4 text-slate-300 group-hover:text-primary transition-colors" />
+                    <ChevronRight className="h-4 w-4 text-slate-500 group-hover:text-primary transition-colors rtl:rotate-180" aria-hidden="true" />
                   </div>
                 ))}
               </div>
@@ -212,7 +216,7 @@ const SearchPage: React.FC = () => {
           {results.documents.length > 0 && (
             <div className="flex flex-col gap-4">
               <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                <h2 className="text-sm font-bold text-slate-400 uppercase tracking-wider flex items-center gap-2">
+                <h2 className="text-sm font-bold text-slate-500 uppercase tracking-wider flex items-center gap-2">
                   <FileText className="h-4 w-4" />
                   {t("searchPage.documents")} ({results.documents.length})
                 </h2>
@@ -225,7 +229,7 @@ const SearchPage: React.FC = () => {
                     className="bg-white border border-slate-200 rounded-xl p-4 hover:border-primary/40 hover:shadow-sm transition-all cursor-pointer group flex items-center justify-between"
                   >
                     <div className="flex items-center gap-4">
-                      <div className="p-2 bg-slate-50 text-slate-400 group-hover:bg-primary/10 group-hover:text-primary transition-colors rounded-lg">
+                      <div className="p-2 bg-slate-50 text-slate-500 group-hover:bg-primary/10 group-hover:text-primary transition-colors rounded-lg">
                         <FileText className="h-5 w-5" />
                       </div>
                       <div>
@@ -238,7 +242,7 @@ const SearchPage: React.FC = () => {
                             {doc.classification || t("searchPage.unclassified")}
                           </span>
                           {doc.case_id && (
-                            <span className="text-xs text-slate-400">
+                            <span className="text-xs text-slate-500">
                               {t("searchPage.caseNumber")} {doc.case_id}
                             </span>
                           )}
@@ -246,16 +250,21 @@ const SearchPage: React.FC = () => {
                       </div>
                     </div>
                     <div className="flex items-center gap-4">
-                      <a
-                        href={doc.s3_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={(e) => e.stopPropagation()}
-                        className="p-2 text-slate-400 hover:text-primary hover:bg-slate-50 rounded-lg transition-all"
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openDocumentInNewTab(doc.id).catch((err) =>
+                            showSnackbar(getApiErrorMessage(err, t("documentViewer.downloadFailed")), { type: "error" }),
+                          );
+                        }}
+                        aria-label={t("searchPage.openOriginal", { filename: doc.filename })}
+                        title={t("searchPage.openOriginal", { filename: doc.filename })}
+                        className="p-2 text-slate-500 hover:text-primary hover:bg-slate-50 rounded-lg transition-all"
                       >
-                        <Link className="h-4 w-4" />
-                      </a>
-                      <ChevronRight className="h-4 w-4 text-slate-300 group-hover:text-primary transition-colors" />
+                        <Link className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                      <ChevronRight className="h-4 w-4 text-slate-500 group-hover:text-primary transition-colors rtl:rotate-180" aria-hidden="true" />
                     </div>
                   </div>
                 ))}
@@ -266,7 +275,7 @@ const SearchPage: React.FC = () => {
           {!hasResults && !loading && (
             <div className="flex flex-col items-center justify-center py-20 text-center">
               <div className="bg-slate-50 p-6 rounded-full mb-4">
-                <Search className="h-10 w-10 text-slate-300" />
+                <Search className="h-10 w-10 text-slate-400" />
               </div>
               <h3 className="text-lg font-bold text-slate-800">
                 {t("searchPage.noMatches")}

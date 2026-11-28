@@ -1,4 +1,6 @@
+import asyncio
 import logging
+import time
 from dataclasses import dataclass
 from enum import Enum
 from typing import Optional
@@ -62,6 +64,146 @@ class AITaskContext:
         return self.language.lower().startswith("he")
 
 
+class CircuitBreaker:
+    """Per-process breaker: after N consecutive failures a provider is skipped for a
+    cool-down period, so an outage costs one timeout per window instead of per call."""
+
+    def __init__(self, failure_threshold: int = 5, cooldown_seconds: float = 60.0) -> None:
+        self.failure_threshold = failure_threshold
+        self.cooldown_seconds = cooldown_seconds
+        self._failures: dict[str, int] = {}
+        self._open_until: dict[str, float] = {}
+
+    def is_open(self, name: str) -> bool:
+        return self._open_until.get(name, 0.0) > time.monotonic()
+
+    def success(self, name: str) -> None:
+        self._failures.pop(name, None)
+        self._open_until.pop(name, None)
+
+    def failure(self, name: str) -> None:
+        count = self._failures.get(name, 0) + 1
+        self._failures[name] = count
+        if count >= self.failure_threshold:
+            self._open_until[name] = time.monotonic() + self.cooldown_seconds
+            self._failures[name] = 0
+            logger.error("AI provider '%s' circuit opened for %ss", name, self.cooldown_seconds)
+
+
+breaker = CircuitBreaker()
+
+
+class ResilientProvider:
+    """Tries the routed provider, then the fallback, on runtime failures (timeouts,
+    5xx, 429, auth/config errors) — not only when a provider is unconfigured.
+
+    Embeddings are never failed over: vectors from different models live in
+    different spaces, and mixing them silently corrupts semantic search.
+    """
+
+    def __init__(self, chain: list, *, allow_fallback: bool = True) -> None:
+        self._chain = [p for i, p in enumerate(chain) if p is not None and p not in chain[:i]]
+        self._allow_fallback = allow_fallback
+        self.served_by: Optional[str] = None
+
+    # ── provider-like attributes (telemetry, callers) ─────────────────
+    def _first_usable(self):
+        for provider in self._chain:
+            if getattr(provider, "active", False) and not breaker.is_open(getattr(provider, "name", "")):
+                return provider
+        for provider in self._chain:
+            if getattr(provider, "active", False):
+                return provider
+        return self._chain[0] if self._chain else None
+
+    @property
+    def primary(self):
+        return self._chain[0] if self._chain else None
+
+    @property
+    def active(self) -> bool:
+        return any(getattr(p, "active", False) for p in self._chain)
+
+    @property
+    def name(self) -> str:
+        provider = self._first_usable()
+        return getattr(provider, "name", "unknown") if provider else "unknown"
+
+    def __getattr__(self, item):
+        # model, model_name, embedding_model, embedding_dimension, rerank, last_usage, ...
+        provider = self._first_usable()
+        if provider is None:
+            raise AttributeError(item)
+        return getattr(provider, item)
+
+    async def _call(self, method: str, *args, **kwargs):
+        from app.core.ai_provider import AIProviderError
+
+        candidates = [p for p in self._chain if getattr(p, "active", False)]
+        if not self._allow_fallback:
+            candidates = candidates[:1]
+        if not candidates:
+            raise AIProviderError("No configured AI provider for this task")
+        last_exc: Optional[BaseException] = None
+        for provider in candidates:
+            name = getattr(provider, "name", type(provider).__name__)
+            if breaker.is_open(name) and provider is not candidates[-1]:
+                continue
+            try:
+                result = await getattr(provider, method)(*args, **kwargs)
+                breaker.success(name)
+                self.served_by = name
+                if provider is not candidates[0]:
+                    logger.warning("AI call %s served by fallback provider '%s'", method, name)
+                return result
+            except (AIProviderError, asyncio.TimeoutError) as exc:
+                breaker.failure(name)
+                last_exc = exc
+                logger.warning("AI provider '%s' failed on %s: %s", name, method, exc)
+        raise last_exc  # type: ignore[misc]
+
+    async def generate_text(self, prompt: str, **kwargs):
+        return await self._call("generate_text", prompt, **kwargs)
+
+    async def generate_json(self, prompt: str, **kwargs):
+        return await self._call("generate_json", prompt, **kwargs)
+
+    async def generate_embedding(self, text: str, **kwargs):
+        return await self._call("generate_embedding", text, **kwargs)
+
+    async def generate_embeddings(self, texts: list, **kwargs):
+        return await self._call("generate_embeddings", texts, **kwargs)
+
+    async def stream_text(self, prompt: str, **kwargs):
+        """Stream from the first healthy provider. Falls back only if a provider fails
+        before producing any output (a half-streamed answer is never mixed)."""
+        from app.core.ai_provider import AIProviderError
+
+        candidates = [p for p in self._chain if getattr(p, "active", False)]
+        if not candidates:
+            raise AIProviderError("No configured AI provider for this task")
+        last_exc: Optional[BaseException] = None
+        for provider in candidates:
+            name = getattr(provider, "name", type(provider).__name__)
+            if breaker.is_open(name) and provider is not candidates[-1]:
+                continue
+            started = False
+            try:
+                async for chunk in provider.stream_text(prompt, **kwargs):
+                    started = True
+                    yield chunk
+                breaker.success(name)
+                self.served_by = name
+                return
+            except (AIProviderError, asyncio.TimeoutError) as exc:
+                breaker.failure(name)
+                last_exc = exc
+                if started:
+                    raise
+                logger.warning("AI provider '%s' failed to stream: %s", name, exc)
+        raise last_exc  # type: ignore[misc]
+
+
 class AIRouter:
     """Resolve the correct AI provider using task defaults plus policy context."""
 
@@ -72,36 +214,29 @@ class AIRouter:
         self,
         task: AITask | str,
         context: Optional[AITaskContext] = None,
-    ) -> BaseAIProvider:
+    ) -> ResilientProvider:
         task_name = task.value if isinstance(task, AITask) else str(task)
         effective_context = context or AITaskContext(task=task_name)
         configured = self._policy_provider(task_name, effective_context)
-        provider = self._get_provider(configured)
-
-        if getattr(provider, "active", False):
-            logger.debug(
-                "AI task '%s' intent='%s' feature='%s' routed to provider '%s'.",
-                task_name,
-                effective_context.intent_name,
-                effective_context.feature,
-                configured,
-            )
-            return provider
+        chain = [self._get_provider(configured)]
 
         fallback_name = (settings.AI_FALLBACK_PROVIDER or settings.AI_PROVIDER or "").strip().lower()
-        if fallback_name and fallback_name != configured.lower():
-            fallback = self._get_provider(fallback_name)
-            if getattr(fallback, "active", False):
-                logger.warning(
-                    "AI provider '%s' inactive for task '%s' intent='%s'; using fallback '%s'.",
-                    configured,
-                    task_name,
-                    effective_context.intent_name,
-                    fallback_name,
-                )
-                return fallback
+        is_embedding = task_name == AITask.EMBEDDING.value
+        # Embeddings never get a fallback in the chain: vectors from another model live in a
+        # different space. (Keeping it out also stops telemetry from reporting the fallback's
+        # name, and stops an inactive primary from silently embedding with another model.)
+        if fallback_name and fallback_name != configured.lower() and not is_embedding:
+            chain.append(self._get_provider(fallback_name))
 
-        return provider
+        logger.debug(
+            "AI task '%s' intent='%s' feature='%s' routed to '%s' (fallback=%s).",
+            task_name,
+            effective_context.intent_name,
+            effective_context.feature,
+            configured,
+            None if is_embedding else (fallback_name or None),
+        )
+        return ResilientProvider(chain, allow_fallback=not is_embedding)
 
     def clear_cache(self) -> None:
         """Clear cached provider instances, mainly useful for tests or env reloads."""

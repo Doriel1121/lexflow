@@ -6,22 +6,34 @@ a deadline is created/updated.
 """
 
 import logging
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import List, Optional
 
-from sqlalchemy import select, and_, or_
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.deadline import Deadline
 from app.db.models.notification import Notification
 from app.db.models.case import Case
 from app.db.models.user import User, UserRole
+from app.core.config import settings
 from app.db.session import AsyncSessionLocal
 
 logger = logging.getLogger(__name__)
 
-# Default alert windows (days before deadline)
-DEFAULT_ALERT_WINDOWS = [1, 3, 7]
+# Alert windows (days before the deadline). Each deadline escalates through them once:
+# 7 → 3 → 1 → overdue (-1). A deadline created 2 days out gets the 3-day alert, then 1, then overdue.
+DEFAULT_ALERT_WINDOWS = [7, 3, 1]
+OVERDUE_WINDOW = -1
+
+
+def _current_window(days_until: float) -> Optional[int]:
+    if days_until < 0:
+        return OVERDUE_WINDOW
+    for window in sorted(DEFAULT_ALERT_WINDOWS):
+        if days_until <= window:
+            return window
+    return None
 
 
 class AlertEngine:
@@ -31,86 +43,87 @@ class AlertEngine:
         db: AsyncSession,
         organization_id: Optional[int] = None,
     ) -> int:
-        """
-        Scan all incomplete deadlines and create notifications for:
-          - Overdue deadlines
-          - Deadlines approaching within configured windows (1, 3, 7 days)
+        """Create (and email) alerts for confirmed deadlines entering a new, closer window.
+        Returns the number of in-app notifications created."""
+        from app.core.timeutil import as_utc, israel_date, utcnow
+        from app.db.models.deadline import DeadlineStatus
 
-        Returns the number of notifications created.
-        """
-        now = datetime.utcnow()
-        furthest_window = max(DEFAULT_ALERT_WINDOWS)
-        cutoff = now + timedelta(days=furthest_window)
+        now = utcnow()
+        cutoff = now + timedelta(days=max(DEFAULT_ALERT_WINDOWS))
 
         filters = [
-            Deadline.is_completed == False,
+            Deadline.is_completed.is_(False),
             Deadline.deadline_date <= cutoff,
-            Deadline.alert_sent_at == None,
+            # Only human-confirmed deadlines alert; AI suggestions wait for review.
+            Deadline.status == DeadlineStatus.CONFIRMED.value,
+            or_(Deadline.alert_window_days.is_(None), Deadline.alert_window_days > OVERDUE_WINDOW),
         ]
         if organization_id:
             filters.append(Deadline.organization_id == organization_id)
 
-        result = await db.execute(
-            select(Deadline).where(and_(*filters))
-            .order_by(Deadline.deadline_date.asc())
-        )
+        result = await db.execute(select(Deadline).where(and_(*filters)).order_by(Deadline.deadline_date.asc()))
         deadlines = list(result.scalars().all())
 
         notifications_created = 0
+        emails: list[tuple[str, str, str]] = []
 
         for deadline in deadlines:
             try:
-                days_until = (deadline.deadline_date - now).total_seconds() / 86400.0
-                is_overdue = days_until < 0
-
-                # Determine if we should alert for this deadline
-                should_alert = is_overdue  # Always alert for overdue
-                if not should_alert:
-                    for window in DEFAULT_ALERT_WINDOWS:
-                        if days_until <= window:
-                            should_alert = True
-                            break
-
-                if not should_alert:
+                days_until = (as_utc(deadline.deadline_date) - now).total_seconds() / 86400.0
+                window = _current_window(days_until)
+                if window is None:
                     continue
+                if deadline.alert_window_days is not None and window >= deadline.alert_window_days:
+                    continue  # this (or a closer) window was already alerted
 
-                # Build notification content
-                if is_overdue:
+                label = deadline.title or deadline.description or "Deadline"
+                due = israel_date(deadline.deadline_date).strftime("%d/%m/%Y")
+                if window == OVERDUE_WINDOW:
                     alert_type = "deadline_overdue"
-                    title = f"⚠️ Overdue: {deadline.title or deadline.description or 'Deadline'}"
-                    message = f"Deadline was due {abs(int(days_until))} day(s) ago."
+                    title = f"⚠️ באיחור / Overdue: {label}"
+                    message = f"המועד חלף ב-{due} / Was due on {due}."
                 else:
                     alert_type = "deadline_approaching"
-                    days_text = f"{int(days_until)} day(s)" if days_until >= 1 else "less than 24 hours"
-                    title = f"⏰ Approaching: {deadline.title or deadline.description or 'Deadline'}"
-                    message = f"Deadline is due in {days_text}."
+                    days_text = f"{max(1, int(days_until))}" if days_until >= 1 else "<1"
+                    title = f"⏰ מועד מתקרב / Approaching: {label}"
+                    message = f"המועד: {due} (בעוד {days_text} ימים) / Due {due} (in {days_text} day(s))."
 
-                # Determine who to notify
                 recipients = await self._get_recipients(db, deadline)
-
                 for user_id in recipients:
-                    notification = Notification(
-                        user_id=user_id,
-                        organization_id=deadline.organization_id,
-                        type=alert_type,
-                        title=title,
-                        message=message,
-                        link=f"/cases/{deadline.case_id}" if deadline.case_id else None,
-                        source_type="deadline",
-                        source_id=deadline.id,
+                    db.add(
+                        Notification(
+                            user_id=user_id,
+                            organization_id=deadline.organization_id,
+                            type=alert_type,
+                            title=title,
+                            message=message,
+                            link=f"/cases/{deadline.case_id}" if deadline.case_id else None,
+                            source_type="deadline",
+                            source_id=deadline.id,
+                        )
                     )
-                    db.add(notification)
                     notifications_created += 1
 
-                # Mark as alerted
-                deadline.alert_sent_at = now
+                if recipients:
+                    users = await db.execute(select(User.email).where(User.id.in_(recipients), User.is_active.is_(True)))
+                    for (email,) in users.all():
+                        emails.append((email, title, message))
 
+                deadline.alert_window_days = window
+                deadline.alert_sent_at = now.replace(tzinfo=None)
             except Exception as exc:
-                logger.warning("Failed to process alert for deadline %d: %s", deadline.id, exc)
+                logger.warning("Failed to process alert for deadline %d: %s", deadline.id, type(exc).__name__)
                 continue
 
         await db.commit()
-        logger.info("Alert engine created %d notifications.", notifications_created)
+
+        if emails:
+            from app.services import mailer
+
+            for email, title, message in emails:
+                link = f"{settings.FRONTEND_URL}/"
+                await mailer.send_email(to=email, subject=f"LexFlow — {title}", text=f"{message}\n\n{link}")
+        logger.info("Alert engine created %d notifications (%d emails).", notifications_created, len(emails))
         return notifications_created
 
     async def check_all_organizations(self) -> int:

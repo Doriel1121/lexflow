@@ -1,59 +1,95 @@
-from fastapi import FastAPI, Depends, HTTPException, status, Request
-from fastapi.responses import JSONResponse
-from fastapi.security import OAuth2PasswordRequestForm
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
-from sqlalchemy.ext.asyncio import AsyncSession
-from typing import Annotated
-from datetime import timedelta
 import asyncio
 import logging
+import secrets
 import time
 import uuid
-from pathlib import Path
+from contextlib import asynccontextmanager
 
-from app.db.session import engine, Base, AsyncSessionLocal
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
-from app.api import api_router
-from app.api.ws.notifications import router as ws_notifications_router
-from app.core.security import create_access_token, verify_password
-from app.core.dependencies import get_db
-from app.crud.user import user_crud
-from app.schemas.token import Token
-from app.schemas.user import UserCreate
-from app.core.config import settings
-from app.core.audit_middleware import AuditMiddleware
-from app.core.rbac_middleware import RBACMiddleware
-from app.services.document_reaper import reap_stuck_documents
-from app.services.system_analytics import run_daily_aggregation
-from app.core.rate_limit import enforce_login_rate_limit
-from app.db.models.user import UserRole
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
-request_logger = logging.getLogger("legalos.api")
-request_logger.setLevel(logging.INFO)
-if not request_logger.handlers:
-    handler = logging.StreamHandler()
-    handler.setFormatter(logging.Formatter("%(levelname)s:%(name)s:%(message)s"))
-    request_logger.addHandler(handler)
-request_logger.propagate = False
+from app.api import api_router
+from app.api.v1.endpoints import files as files_endpoint
+from app.api.ws.notifications import router as ws_notifications_router
+from app.core.audit_middleware import AuditMiddleware
+from app.core.config import production_config_errors, settings
+from app.core.observability import capture_exception, configure_logging, init_sentry, request_id_var
+from app.db.session import AsyncSessionLocal
+
+configure_logging()
+init_sentry("api")
+logger = logging.getLogger("legalos.api")
+
+# Refuse to boot a staging/production process with unsafe configuration.
+_config_errors = production_config_errors(settings)
+if _config_errors:
+    raise RuntimeError("Unsafe production configuration:\n  - " + "\n  - ".join(_config_errors))
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # Schema changes run as a separate release step (LEXFLOW_PROCESS_MODE=migrate) and
+    # scheduled jobs run under Celery beat — the API process only serves requests.
+    logger.info("LexFlow API started (environment=%s)", settings.ENVIRONMENT)
+    await _warn_if_rls_bypassed()
+    yield
+    from app.core.redis_client import close_redis
+
+    await close_redis()
+
+
+async def _warn_if_rls_bypassed() -> None:
+    """Row-level security is skipped for superusers and BYPASSRLS roles: the app should
+    connect as an ordinary role (migrations can use the owner/admin role)."""
+    if not settings.is_production_like:
+        return
+    try:
+        async with AsyncSessionLocal() as db:
+            bypass = (
+                await db.execute(text("SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user"))
+            ).scalar()
+        if bypass:
+            logger.error(
+                "Database role bypasses row-level security (superuser/BYPASSRLS). Connect the API with an "
+                "ordinary application role so tenant isolation has database-level defense in depth."
+            )
+    except Exception as exc:
+        logger.warning("RLS role check skipped: %s", type(exc).__name__)
+
 
 app = FastAPI(
-    title="LegalOS Backend MVP",
-    version="0.1.0",
-    description="Backend API for Legal Document Operating System MVP",
-    openapi_url="/openapi.json",
-    docs_url="/docs",
-    redoc_url="/redoc",
+    title="LexFlow API",
+    version=settings.RELEASE_VERSION or "1.0.0",
+    description="LexFlow — legal document operating system",
+    openapi_url="/openapi.json" if settings.docs_enabled else None,
+    docs_url="/docs" if settings.docs_enabled else None,
+    redoc_url="/redoc" if settings.docs_enabled else None,
+    lifespan=lifespan,
 )
 
 
+# ── Request id, timing, security headers ─────────────────────────────────
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+}
+
+
 @app.middleware("http")
-async def request_timing_middleware(request: Request, call_next):
-    request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+async def request_context_middleware(request: Request, call_next):
+    incoming = request.headers.get("X-Request-ID", "")
+    request_id = incoming if 8 <= len(incoming) <= 64 and incoming.replace("-", "").isalnum() else uuid.uuid4().hex
     request.state.request_id = request_id
+    token = request_id_var.set(request_id)
     started = time.perf_counter()
     status_code = 500
-
     try:
         timeout_seconds = settings.API_REQUEST_TIMEOUT_SECONDS
         if timeout_seconds and timeout_seconds > 0:
@@ -61,67 +97,44 @@ async def request_timing_middleware(request: Request, call_next):
         else:
             response = await call_next(request)
         status_code = response.status_code
-        return response
     except asyncio.TimeoutError:
         status_code = 504
-        duration_ms = int((time.perf_counter() - started) * 1000)
-        request_logger.warning(
-            "api_request_timeout request_id=%s method=%s path=%s status=%s duration_ms=%s timeout_seconds=%s",
-            request_id,
-            request.method,
-            request.url.path,
-            status_code,
-            duration_ms,
-            settings.API_REQUEST_TIMEOUT_SECONDS,
-        )
-        response = JSONResponse(status_code=504, content={"detail": "Request timed out"})
-        return response
-    except Exception:
-        duration_ms = int((time.perf_counter() - started) * 1000)
-        request_logger.exception(
-            "api_request_error request_id=%s method=%s path=%s status=%s duration_ms=%s",
-            request_id,
-            request.method,
-            request.url.path,
-            status_code,
-            duration_ms,
-        )
-        raise
+        response = JSONResponse(status_code=504, content={"detail": "Request timed out", "request_id": request_id})
     finally:
         duration_ms = int((time.perf_counter() - started) * 1000)
-        response_obj = locals().get("response")
-        if response_obj is not None:
-            response_obj.headers["X-Request-ID"] = request_id
-            response_obj.headers["X-Response-Time-ms"] = str(duration_ms)
-
-        log_level = logging.WARNING if status_code >= 500 else logging.INFO
-        request_logger.log(
-            log_level,
-            "api_request request_id=%s method=%s path=%s status=%s duration_ms=%s",
-            request_id,
+        logger.log(
+            logging.WARNING if status_code >= 500 else logging.INFO,
+            "api_request method=%s path=%s status=%s duration_ms=%s",
             request.method,
             request.url.path,
             status_code,
             duration_ms,
         )
+        request_id_var.reset(token)
 
-# ── Middleware stack (order matters: outer runs first on request) ──────────
-#
-#  Request  →  CORSMiddleware  →  AuditMiddleware  →  RBACMiddleware  →  Route
-#  Response ←  CORSMiddleware  ←  AuditMiddleware  ←  RBACMiddleware  ←  Route
-#
-# RBACMiddleware must run AFTER AuditMiddleware sets request.state.user.
-# In Starlette, add_middleware() wraps in reverse order, so we add
-# RBACMiddleware first (innermost) then AuditMiddleware (outermost of the two).
+    response.headers["X-Request-ID"] = request_id
+    response.headers["X-Response-Time-ms"] = str(duration_ms)
+    for header, value in SECURITY_HEADERS.items():
+        response.headers.setdefault(header, value)
+    if settings.is_production_like:
+        response.headers.setdefault("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
+    if request.url.path.startswith("/v1/auth"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
-app.add_middleware(RBACMiddleware)   # innermost: runs after auth sets state.user
-app.add_middleware(AuditMiddleware)  # outermost: sets state.user, then logs
+
+app.add_middleware(AuditMiddleware)
+
+from app.core.trailing_slash import TrailingSlashMiddleware  # noqa: E402
+
+# "/v1/cases" and "/v1/cases/" are served alike: a 307 between them drops the
+# Authorization header behind proxies and logged users out with "Not authenticated".
+app.add_middleware(TrailingSlashMiddleware, router=app.router)
+
 
 def _get_frontend_origins() -> list[str]:
-    raw = settings.FRONTEND_ORIGINS or ""
-    origins = [origin.strip() for origin in raw.split(",") if origin.strip()]
-    if settings.ENVIRONMENT == "development":
-        # Always allow local dev origins in development
+    origins = [origin.strip() for origin in (settings.FRONTEND_ORIGINS or "").split(",") if origin.strip()]
+    if settings.is_development:
         for origin in ["http://localhost:5173", "http://localhost:3000", "http://localhost:5174"]:
             if origin not in origins:
                 origins.append(origin)
@@ -133,231 +146,135 @@ app.add_middleware(
     allow_origins=_get_frontend_origins(),
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
-    allow_headers=["Content-Type", "Authorization", "Accept", "Origin", "X-Requested-With"],
-    expose_headers=["*"],
+    allow_headers=["Content-Type", "Authorization", "Accept", "Origin", "X-Requested-With", "X-Request-ID"],
+    expose_headers=["X-Request-ID", "Retry-After", "Content-Disposition"],
     max_age=3600,
 )
 
-# Serve uploaded files (PDFs, etc.) from /uploads
-uploads_path = Path(__file__).resolve().parent.parent / "uploads"
-uploads_path.mkdir(parents=True, exist_ok=True)
-app.mount(
-    "/uploads",
-    StaticFiles(directory=str(uploads_path)),
-    name="uploads",
-)
+
+# ── Error handling: never leak internals ──────────────────────────────────
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    content = {"detail": exc.detail, "request_id": getattr(request.state, "request_id", None)}
+    return JSONResponse(status_code=exc.status_code, content=content, headers=getattr(exc, "headers", None))
 
 
-@app.on_event("startup")
-async def startup_event():
-    # Create tables if they don't exist (fallback for migration issues)
-    # This is a development safeguard - production should use alembic migrations
-    try:
-        # Get all table names from metadata
-        table_names = list(Base.metadata.tables.keys())
-        
-        # Use a direct connection and create tables synchronously
-        # This is more reliable than async run_sync() for table creation
-        import sqlalchemy as sa
-        from sqlalchemy import create_engine, text
-        
-        # Create a synchronous engine for table creation only
-        # Replace async driver with sync psycopg2
-        sync_db_url = settings.DATABASE_URL.replace("postgresql+asyncpg://", "postgresql://")
-        
-        sync_engine = create_engine(sync_db_url, echo=False, isolation_level="AUTOCOMMIT")
-        
-        # Check if tables already exist and create if needed
-        with sync_engine.connect() as conn:
-            result = conn.execute(text(
-                "SELECT COUNT(*) as cnt FROM information_schema.tables WHERE table_schema = 'public'"
-            ))
-            existing_table_count = result.scalar()
-            if existing_table_count is None:
-                existing_table_count = 0
-            
-            if existing_table_count == 0:
-                # Database is empty, create all tables
-                Base.metadata.create_all(sync_engine)
-            
-        sync_engine.dispose()
-        
-    except Exception as e:
-        import logging
-        import traceback
-        logger = logging.getLogger(__name__)
-        logger.error(f"ERROR creating tables: {type(e).__name__}: {e}")
-        traceback.print_exc()
-    
-    print("🚀 LegalOS Backend initialized.")
-
-    async def _reaper_loop():
-        while True:
-            try:
-                await reap_stuck_documents()
-            except Exception:
-                pass
-            await asyncio.sleep(300)
-
-    async def _analytics_aggregation_loop():
-        while True:
-            try:
-                await run_daily_aggregation()
-            except Exception as exc:
-                import logging
-                logging.getLogger(__name__).warning("Analytics aggregation error: %s", exc)
-            await asyncio.sleep(900)  # 15 minutes
-
-    asyncio.create_task(_reaper_loop())
-    asyncio.create_task(_analytics_aggregation_loop())
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    errors = [
+        {"loc": err.get("loc"), "msg": err.get("msg"), "type": err.get("type")}
+        for err in exc.errors()
+    ]
+    return JSONResponse(
+        status_code=422,
+        content={"detail": errors, "request_id": getattr(request.state, "request_id", None)},
+    )
 
 
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    request_id = getattr(request.state, "request_id", None)
+    logger.exception("unhandled_error path=%s error=%s", request.url.path, type(exc).__name__)
+    capture_exception(exc)
+    return JSONResponse(status_code=500, content={"detail": "Internal server error", "request_id": request_id})
+
+
+# ── Routes ────────────────────────────────────────────────────────────────
 app.include_router(api_router)
-app.include_router(ws_notifications_router, prefix="/api/v1/ws/notifications", tags=["websockets"])
+app.include_router(files_endpoint.router, prefix="/v1/files", tags=["files"])
 app.include_router(ws_notifications_router, prefix="/v1/ws/notifications", tags=["websockets"])
+# Back-compat path used by older frontend builds.
+app.include_router(ws_notifications_router, prefix="/api/v1/ws/notifications", tags=["websockets"])
 
 
-@app.post("/token", response_model=Token)
-async def login_for_access_token(
-    request: Request,
-    form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
-    db: Annotated[AsyncSession, Depends(get_db)]
-):
-    client_ip = request.client.host if request.client else "unknown"
-    enforce_login_rate_limit(f"{client_ip}:{form_data.username}")
-
-    user = await user_crud.get_by_email(db, email=form_data.username)
-    if not user or not verify_password(form_data.password, user.hashed_password):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect username or password",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
-
-    if user.role is None:
-        user.role = UserRole.LAWYER
-        db.add(user)
-        await db.commit()
-
-    token_data = {
-        "email": user.email,
-        "user_id": user.id,
-        "org_id": user.organization_id,
-        "role": user.role.value if hasattr(user.role, "value") else str(user.role),
-    }
-    access_token = create_access_token(data=token_data, expires_delta=access_token_expires)
-    return {"access_token": access_token, "token_type": "bearer"}
-
-
-@app.get("/")
+@app.get("/", include_in_schema=False)
 async def read_root():
-    return {"message": "Welcome to LegalOS Backend MVP!", "version": "0.1.0", "docs": "/docs"}
+    return {"service": "lexflow-api", "status": "ok"}
 
 
-@app.get("/metrics-lite")
-async def metrics_lite():
-    async def check_db():
-        started = time.perf_counter()
-        try:
-            async with AsyncSessionLocal() as db:
-                await db.execute(text("SELECT 1"))
-            return {"ok": True, "latency_ms": int((time.perf_counter() - started) * 1000)}
-        except Exception as exc:
-            return {
-                "ok": False,
-                "latency_ms": int((time.perf_counter() - started) * 1000),
-                "error": type(exc).__name__,
-            }
+@app.get("/healthz", include_in_schema=False)
+async def healthz():
+    """Liveness: the process is up. No dependency checks (never restart on a DB blip)."""
+    return {"ok": True}
 
-    async def check_redis():
-        started = time.perf_counter()
-        try:
-            import redis.asyncio as redis
 
-            client = redis.from_url(settings.REDIS_URL, socket_connect_timeout=1, socket_timeout=1)
-            try:
-                await client.ping()
-            finally:
-                await client.aclose()
-            return {"ok": True, "latency_ms": int((time.perf_counter() - started) * 1000)}
-        except Exception as exc:
-            return {
-                "ok": False,
-                "latency_ms": int((time.perf_counter() - started) * 1000),
-                "error": type(exc).__name__,
-            }
+async def _check_db() -> dict:
+    started = time.perf_counter()
+    try:
+        async with AsyncSessionLocal() as db:
+            await asyncio.wait_for(db.execute(text("SELECT 1")), timeout=3)
+        return {"ok": True, "latency_ms": int((time.perf_counter() - started) * 1000)}
+    except Exception as exc:
+        return {"ok": False, "latency_ms": int((time.perf_counter() - started) * 1000), "error": type(exc).__name__}
+
+
+async def _check_redis() -> dict:
+    started = time.perf_counter()
+    try:
+        from app.core.redis_client import get_redis
+
+        client = await get_redis()
+        if client is None:
+            return {"ok": not settings.is_production_like, "latency_ms": 0, "error": "not_configured"}
+        await asyncio.wait_for(client.ping(), timeout=2)
+        return {"ok": True, "latency_ms": int((time.perf_counter() - started) * 1000)}
+    except Exception as exc:
+        return {"ok": False, "latency_ms": int((time.perf_counter() - started) * 1000), "error": type(exc).__name__}
+
+
+@app.get("/readyz", include_in_schema=False)
+async def readyz():
+    """Readiness: can serve traffic (DB + Redis reachable). Use for load-balancer health checks."""
+    db_status, redis_status = await asyncio.gather(_check_db(), _check_redis())
+    ok = db_status["ok"] and redis_status["ok"]
+    return JSONResponse(status_code=200 if ok else 503, content={"ok": ok, "db": db_status["ok"], "redis": redis_status["ok"]})
+
+
+@app.get("/metrics-lite", include_in_schema=False)
+async def metrics_lite(request: Request):
+    """Operational snapshot (DB, Redis, queue depths, workers). Requires X-Metrics-Token;
+    disabled in production when METRICS_TOKEN is not configured."""
+    expected = settings.METRICS_TOKEN
+    if expected:
+        provided = request.headers.get("X-Metrics-Token", "")
+        if not secrets.compare_digest(provided, expected):
+            raise HTTPException(status_code=404, detail="Not found")
+    elif settings.is_production_like:
+        raise HTTPException(status_code=404, detail="Not found")
 
     async def check_queue_depths():
-        started = time.perf_counter()
         try:
-            import redis.asyncio as redis
+            from app.core.redis_client import get_redis
 
-            client = redis.from_url(settings.REDIS_URL, socket_connect_timeout=1, socket_timeout=1)
-            try:
-                queues = [
-                    queue.strip()
-                    for queue in settings.METRICS_CELERY_QUEUES.split(",")
-                    if queue.strip()
-                ]
-                depths = {queue: await client.llen(queue) for queue in queues}
-            finally:
-                await client.aclose()
-            return {
-                "ok": True,
-                "latency_ms": int((time.perf_counter() - started) * 1000),
-                "queues": depths,
-                "total_depth": sum(depths.values()),
-            }
+            client = await get_redis()
+            if client is None:
+                return {"ok": False, "queues": {}}
+            queues = [q.strip() for q in settings.METRICS_CELERY_QUEUES.split(",") if q.strip()]
+            depths = {q: await client.llen(q) for q in queues}
+            return {"ok": True, "queues": depths, "total_depth": sum(depths.values())}
         except Exception as exc:
-            return {
-                "ok": False,
-                "latency_ms": int((time.perf_counter() - started) * 1000),
-                "error": type(exc).__name__,
-                "queues": {},
-                "total_depth": None,
-            }
+            return {"ok": False, "error": type(exc).__name__, "queues": {}}
 
     async def check_celery():
-        started = time.perf_counter()
         try:
             from app.core.celery import celery_app
 
             ping = await asyncio.wait_for(
-                asyncio.to_thread(lambda: celery_app.control.inspect(timeout=1).ping()),
-                timeout=2,
+                asyncio.to_thread(lambda: celery_app.control.inspect(timeout=1).ping()), timeout=2
             )
             workers = sorted((ping or {}).keys())
-            return {
-                "ok": bool(workers),
-                "latency_ms": int((time.perf_counter() - started) * 1000),
-                "workers": workers,
-            }
+            return {"ok": bool(workers), "workers": len(workers)}
         except Exception as exc:
-            return {
-                "ok": False,
-                "latency_ms": int((time.perf_counter() - started) * 1000),
-                "error": type(exc).__name__,
-                "workers": [],
-            }
+            return {"ok": False, "error": type(exc).__name__, "workers": 0}
 
     db_status, redis_status, celery_status, queue_status = await asyncio.gather(
-        check_db(),
-        check_redis(),
-        check_celery(),
-        check_queue_depths(),
+        _check_db(), _check_redis(), check_celery(), check_queue_depths()
     )
-    overall_ok = db_status["ok"] and redis_status["ok"]
-    status_code = 200 if overall_ok else 503
+    overall_ok = db_status["ok"] and redis_status["ok"] and celery_status["ok"]
     return JSONResponse(
-        status_code=status_code,
+        status_code=200 if overall_ok else 503,
         content={
             "ok": overall_ok,
-            "services": {
-                "db": db_status,
-                "redis": redis_status,
-                "celery": celery_status,
-                "queues": queue_status,
-            },
+            "services": {"db": db_status, "redis": redis_status, "celery": celery_status, "queues": queue_status},
         },
     )

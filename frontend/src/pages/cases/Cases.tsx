@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   useFloating,
   autoUpdate,
@@ -16,7 +16,6 @@ import {
   AlertCircle,
   Loader2,
   FolderOpen,
-  X,
   Search,
   MoreVertical,
   ChevronDown,
@@ -28,6 +27,7 @@ import api from "../../services/api";
 import { EntityVerification } from "../../components/cases/EntityVerification";
 import { useSnackbar } from "../../context/SnackbarContext";
 import { useConfirm } from "../../context/ConfirmContext";
+import { Modal } from "../../components/ui/Modal";
 
 import { Case } from "../../types";
 import { formatDate } from "../../lib/formatters";
@@ -80,11 +80,18 @@ export default function Cases() {
   const [selectedCaseForLawyerAssignment, setSelectedCaseForLawyerAssignment] =
     useState<number | null>(null);
   const [selectedLawyerId, setSelectedLawyerId] = useState<number | null>(null);
+  const createTitleRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     fetchClients();
     fetchTeamMembers();
   }, []);
+
+  // Start typing in the title field. Runs after the Modal's own effect (child
+  // effects run first), which has already recorded the opener for focus restore.
+  useEffect(() => {
+    if (showCreateModal) createTitleRef.current?.focus();
+  }, [showCreateModal]);
 
   useEffect(() => {
     const timer = setTimeout(() => fetchCases(0), 500);
@@ -242,16 +249,32 @@ export default function Cases() {
     }
   };
 
+  // The row menu unmounts when a modal opens from it; move focus back to the
+  // row's menu button first so the dialog restores focus there on close.
   const openAssignClientModal = (caseId: number) => {
+    dropdownButtonElement?.focus();
     setSelectedCaseForAssignment(caseId);
     setShowAssignClientModal(true);
     setOpenDropdownId(null);
   };
 
+  const closeAssignClientModal = () => {
+    setShowAssignClientModal(false);
+    setSelectedCaseForAssignment(null);
+    setSelectedClientId(null);
+  };
+
   const openAssignLawyerModal = (caseId: number) => {
+    dropdownButtonElement?.focus();
     setSelectedCaseForLawyerAssignment(caseId);
     setShowAssignLawyerModal(true);
     setOpenDropdownId(null);
+  };
+
+  const closeAssignLawyerModal = () => {
+    setShowAssignLawyerModal(false);
+    setSelectedCaseForLawyerAssignment(null);
+    setSelectedLawyerId(null);
   };
 
   const handleAssignLawyerSubmit = async () => {
@@ -327,7 +350,7 @@ export default function Cases() {
         </div>
         <button
           onClick={() => setShowCreateModal(true)}
-          className="flex items-center space-x-2 bg-primary text-primary-foreground px-4 py-2.5 rounded-xl hover:bg-primary/90 transition-colors shadow-sm font-medium"
+          className="flex items-center gap-2 bg-primary text-primary-foreground px-4 py-2.5 rounded-xl hover:bg-primary/90 transition-colors shadow-sm font-medium"
         >
           <Plus className="h-4 w-4" />
           <span>{t("casesPage.newCase")}</span>
@@ -336,7 +359,7 @@ export default function Cases() {
 
       {/* Content */}
       {loading ? (
-        <div className="flex items-center justify-center h-64 gap-3 text-slate-400">
+        <div className="flex items-center justify-center h-64 gap-3 text-slate-500">
           <Loader2 className="h-6 w-6 animate-spin" />
           <span>{t("common.loading")}</span>
         </div>
@@ -356,7 +379,7 @@ export default function Cases() {
       ) : cases.length === 0 ? (
         <div className="flex flex-col items-center justify-center h-64 gap-4 text-center">
           <div className="p-4 bg-slate-100 rounded-full">
-            <FolderOpen className="h-8 w-8 text-slate-400" />
+            <FolderOpen className="h-8 w-8 text-slate-500" />
           </div>
           <div>
             <p className="font-semibold text-slate-700">
@@ -380,7 +403,7 @@ export default function Cases() {
           <div className="p-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3 flex-1">
               <div className="relative flex-1 max-w-md">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                <Search className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500" />
                 <input
                   type="text"
                   placeholder={t("casesPage.searchPlaceholder")}
@@ -393,6 +416,7 @@ export default function Cases() {
                 <select
                   value={statusFilter}
                   onChange={(e) => setStatusFilter(e.target.value)}
+                  aria-label={t("casesPage.status")}
                   className="appearance-none ps-4 pe-10 py-2 bg-white border border-slate-200 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
                 >
                   <option value="all">{t("casesPage.allStatus")}</option>
@@ -400,7 +424,7 @@ export default function Cases() {
                   <option value="pending">{t("casesPage.pending")}</option>
                   <option value="closed">{t("casesPage.closed")}</option>
                 </select>
-                <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none" />
+                <ChevronDown className="absolute end-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500 pointer-events-none" />
               </div>
             </div>
           </div>
@@ -414,22 +438,22 @@ export default function Cases() {
               <table className="w-full text-sm">
                 <thead className="bg-slate-50 text-slate-700 font-semibold border-b border-slate-200">
                   <tr>
-                    <th className="px-4 py-2.5 text-left text-xs uppercase text-start tracking-wider w-12"></th>
-                    <th className="px-2 py-2.5 text-left text-xs uppercase text-start tracking-wider">
+                    <th className="px-4 py-2.5 text-start text-xs uppercase  tracking-wider w-12"></th>
+                    <th className="px-2 py-2.5 text-start text-xs uppercase  tracking-wider">
                       {t("casesPage.caseTitle")}
                     </th>
-                    <th className="px-2 py-2.5 text-left text-xs uppercase text-start tracking-wider w-24">
+                    <th className="px-2 py-2.5 text-start text-xs uppercase  tracking-wider w-24">
                       {t("casesPage.status")}
                     </th>
-                    <th className="px-2 py-2.5 text-left text-xs uppercase text-start tracking-wider w-32">
+                    <th className="px-2 py-2.5 text-start text-xs uppercase  tracking-wider w-32">
                       {t("casesPage.client")}
                     </th>
-                    <th className="px-2 py-2.5 text-left text-xs uppercase text-start tracking-wider w-32">
+                    <th className="px-2 py-2.5 text-start text-xs uppercase  tracking-wider w-32">
                       {t("casesPage.assignedTo", {
                         defaultValue: "Assigned To",
                       })}
                     </th>
-                    <th className="px-2 py-2.5 text-left text-xs uppercase text-start tracking-wider w-28">
+                    <th className="px-2 py-2.5 text-start text-xs uppercase  tracking-wider w-28">
                       {t("casesPage.date")}
                     </th>
                     <th className="px-2 py-2.5 text-center text-xs uppercase text-start tracking-wider w-20">
@@ -438,7 +462,7 @@ export default function Cases() {
                     <th className="px-2 py-2.5 text-center text-xs uppercase text-start tracking-wider w-20">
                       {t("casesPage.notes", { defaultValue: "Notes" })}
                     </th>
-                    <th className="px-2 py-2.5 text-right text-xs uppercase text-start tracking-wider w-12"></th>
+                    <th className="px-2 py-2.5 text-end text-xs uppercase  tracking-wider w-12"></th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 bg-white">
@@ -478,7 +502,7 @@ export default function Cases() {
                       <td className="px-2 py-2.5 text-sm">
                         {caseItem.assigned_lawyer_id ? (
                           <div className="flex items-center gap-2">
-                            <div className="h-5 w-5 rounded-full bg-slate-200 flex items-center justify-center text-[10px] font-bold text-slate-600">
+                            <div className="h-5 w-5 rounded-full bg-slate-200 flex items-center justify-center text-xs font-bold text-slate-600">
                               {caseItem.assigned_lawyer_name?.charAt(0) || "L"}
                             </div>
                             <span className="text-slate-700">
@@ -486,7 +510,7 @@ export default function Cases() {
                             </span>
                           </div>
                         ) : (
-                          <span className="text-slate-400 italic text-xs">
+                          <span className="text-slate-500 italic text-xs">
                             {t("casesPage.unassigned", {
                               defaultValue: "Unassigned",
                             })}
@@ -502,9 +526,13 @@ export default function Cases() {
                       <td className="px-2 py-2.5 text-center text-sm text-slate-600">
                         {caseItem.notes_count ?? caseItem.notes?.length ?? 0}
                       </td>
-                      <td className="px-2 py-2.5 text-right relative">
+                      <td className="px-2 py-2.5 text-end relative">
                         <button
-                          className="p-1 hover:bg-slate-200 rounded text-slate-400 hover:text-slate-600 opacity-0 group-hover:opacity-100 transition-all"
+                          type="button"
+                          aria-label={t("casesPage.rowActions", { title: caseItem.title })}
+                          aria-haspopup="menu"
+                          aria-expanded={openDropdownId === caseItem.id}
+                          className="p-1 hover:bg-slate-200 rounded text-slate-500 hover:text-slate-600 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-all"
                           onClick={(e) => {
                             e.stopPropagation();
                             setDropdownButtonElement(
@@ -519,7 +547,7 @@ export default function Cases() {
                             );
                           }}
                         >
-                          <MoreVertical className="h-4 w-4" />
+                          <MoreVertical className="h-4 w-4" aria-hidden="true" />
                         </button>
                       </td>
                     </tr>
@@ -527,7 +555,7 @@ export default function Cases() {
                 </tbody>
               </table>
             )}
-            <div ref={observerTarget} className="py-4 text-center text-xs text-slate-400">
+            <div ref={observerTarget} className="py-4 text-center text-xs text-slate-500">
               {fetchingMore ? t("casesPage.loadingMore") : hasMore ? "" : t("casesPage.endOfRecords")}
             </div>
           </div>
@@ -546,7 +574,7 @@ export default function Cases() {
         >
           <div className="py-1">
             <button
-              className="w-full text-left px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
+              className="w-full text-start px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
               onClick={() => {
                 navigate(`/cases/${openDropdownId}`);
                 setOpenDropdownId(null);
@@ -555,7 +583,7 @@ export default function Cases() {
               {t("casesPage.viewDetails")}
             </button>
             <button
-              className="w-full text-left px-3 py-2 text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+              className="w-full text-start px-3 py-2 text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
               onClick={() => {
                 openAssignClientModal(openDropdownId);
                 setOpenDropdownId(null);
@@ -565,7 +593,7 @@ export default function Cases() {
               {t("casesPage.assignClient")}
             </button>
             <button
-              className="w-full text-left px-3 py-2 text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+              className="w-full text-start px-3 py-2 text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
               onClick={() => {
                 openAssignLawyerModal(openDropdownId);
                 setOpenDropdownId(null);
@@ -576,7 +604,7 @@ export default function Cases() {
             </button>
             <hr className="my-1 border-slate-100" />
             <button
-              className="w-full text-left px-3 py-2 text-sm text-red-600 hover:bg-red-50"
+              className="w-full text-start px-3 py-2 text-sm text-red-600 hover:bg-red-50"
               onClick={async () => {
                 setOpenDropdownId(null);
                 const ok = await confirm(t("casesPage.deleteConfirm"), {
@@ -596,258 +624,219 @@ export default function Cases() {
       )}
 
       {/* Create Modal */}
-      {showCreateModal && (
-        <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl shadow-2xl p-6 w-full max-w-md">
-            <div className="flex items-center justify-between mb-6">
-              <h2 className="text-xl font-bold text-slate-800">
-                {t("casesPage.createNewCase")}
-              </h2>
-              <button
-                onClick={() => setShowCreateModal(false)}
-                className="p-1.5 hover:bg-slate-100 rounded-lg transition-colors"
-              >
-                <X className="h-5 w-5 text-slate-400" />
-              </button>
-            </div>
-            <form onSubmit={handleCreateCase} className="space-y-4">
-              <EntityVerification
-                onVerified={(details) => {
-                  setFormData((prev) => ({
-                    ...prev,
-                    title: prev.title
-                      ? prev.title
-                      : `${t("casesPage.caseTitle")} — ${details.name}`,
-                    description: prev.description
-                      ? prev.description
-                      : details.address
-                        ? `${t("casesPage.entityAddress")}: ${details.address}`
-                        : "",
-                  }));
-                }}
-              />
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1.5">
-                  {t("casesPage.caseTitle")}
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={formData.title}
-                  onChange={(e) =>
-                    setFormData({ ...formData, title: e.target.value })
-                  }
-                  className="w-full px-3 py-2.5 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary text-sm"
-                  placeholder={t("casesPage.caseTitlePlaceholder")}
-                  autoFocus
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1.5">
-                  {t("casesPage.description")}
-                </label>
-                <textarea
-                  required
-                  value={formData.description}
-                  onChange={(e) =>
-                    setFormData({ ...formData, description: e.target.value })
-                  }
-                  className="w-full px-3 py-2.5 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary text-sm resize-none"
-                  rows={3}
-                  placeholder={t("casesPage.briefDescPlaceholder")}
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1.5">
-                  {t("casesPage.clientOptional")}
-                </label>
-                <select
-                  value={formData.client_id || ""}
-                  onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      client_id: e.target.value ? Number(e.target.value) : null,
-                    })
-                  }
-                  className="w-full px-3 py-2.5 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary text-sm"
-                >
-                  <option value="">{t("casesPage.noClient")}</option>
-                  {clients.map((client) => (
-                    <option key={client.id} value={client.id}>
-                      {client.name} {client.email ? `(${client.email})` : ""}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="flex gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowCreateModal(false)}
-                  className="flex-1 px-4 py-2.5 border border-slate-200 rounded-xl text-sm font-medium hover:bg-slate-50 transition-colors"
-                >
-                  {t("casesPage.cancel")}
-                </button>
-                <button
-                  type="submit"
-                  disabled={creating}
-                  className="flex-1 px-4 py-2.5 bg-primary text-primary-foreground rounded-xl text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-60 flex items-center justify-center gap-2"
-                >
-                  {creating ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : null}
-                  {creating
-                    ? t("casesPage.creating")
-                    : t("casesPage.createCaseBtn")}
-                </button>
-              </div>
-            </form>
+      <Modal
+        open={showCreateModal}
+        onClose={() => setShowCreateModal(false)}
+        title={t("casesPage.createNewCase")}
+      >
+        <form onSubmit={handleCreateCase} className="space-y-4">
+          <EntityVerification
+            onVerified={(details) => {
+              setFormData((prev) => ({
+                ...prev,
+                title: prev.title
+                  ? prev.title
+                  : t("casesPage.titleFromEntity", { name: details.name }),
+                description: prev.description
+                  ? prev.description
+                  : details.address
+                    ? t("casesPage.entityAddressLine", { address: details.address })
+                    : "",
+              }));
+            }}
+          />
+          <div>
+            <label
+              htmlFor="create-case-title"
+              className="block text-sm font-semibold text-slate-700 mb-1.5"
+            >
+              {t("casesPage.caseTitle")}
+            </label>
+            <input
+              id="create-case-title"
+              ref={createTitleRef}
+              type="text"
+              required
+              value={formData.title}
+              onChange={(e) =>
+                setFormData({ ...formData, title: e.target.value })
+              }
+              className="w-full px-3 py-2.5 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary text-sm"
+              placeholder={t("casesPage.caseTitlePlaceholder")}
+            />
           </div>
-        </div>
-      )}
+          <div>
+            <label
+              htmlFor="create-case-description"
+              className="block text-sm font-semibold text-slate-700 mb-1.5"
+            >
+              {t("casesPage.description")}
+            </label>
+            <textarea
+              id="create-case-description"
+              required
+              value={formData.description}
+              onChange={(e) =>
+                setFormData({ ...formData, description: e.target.value })
+              }
+              className="w-full px-3 py-2.5 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary text-sm resize-none"
+              rows={3}
+              placeholder={t("casesPage.briefDescPlaceholder")}
+            />
+          </div>
+          <div>
+            <label
+              htmlFor="create-case-client"
+              className="block text-sm font-semibold text-slate-700 mb-1.5"
+            >
+              {t("casesPage.clientOptional")}
+            </label>
+            <select
+              id="create-case-client"
+              value={formData.client_id || ""}
+              onChange={(e) =>
+                setFormData({
+                  ...formData,
+                  client_id: e.target.value ? Number(e.target.value) : null,
+                })
+              }
+              className="w-full px-3 py-2.5 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary text-sm"
+            >
+              <option value="">{t("casesPage.noClient")}</option>
+              {clients.map((client) => (
+                <option key={client.id} value={client.id}>
+                  {client.name} {client.email ? `(${client.email})` : ""}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => setShowCreateModal(false)}
+              className="flex-1 px-4 py-2.5 border border-slate-200 rounded-xl text-sm font-medium hover:bg-slate-50 transition-colors"
+            >
+              {t("casesPage.cancel")}
+            </button>
+            <button
+              type="submit"
+              disabled={creating}
+              className="flex-1 px-4 py-2.5 bg-primary text-primary-foreground rounded-xl text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-60 flex items-center justify-center gap-2"
+            >
+              {creating ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : null}
+              {creating
+                ? t("casesPage.creating")
+                : t("casesPage.createCaseBtn")}
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       {/* Assign Client Modal */}
-      {showAssignClientModal && (
-        <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl shadow-2xl p-6 w-full max-w-md">
-            <div className="flex items-center justify-between mb-6">
-              <h2 className="text-xl font-bold text-slate-800">
-                {t("casesPage.assignClientModalTitle")}
-              </h2>
-              <button
-                onClick={() => {
-                  setShowAssignClientModal(false);
-                  setSelectedCaseForAssignment(null);
-                  setSelectedClientId(null);
-                }}
-                className="p-1.5 hover:bg-slate-100 rounded-lg transition-colors"
-              >
-                <X className="h-5 w-5 text-slate-400" />
-              </button>
-            </div>
-            <div className="space-y-4">
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-2">
-                  {t("casesPage.selectClient")}
-                </label>
-                <select
-                  value={selectedClientId || ""}
-                  onChange={(e) => setSelectedClientId(Number(e.target.value))}
-                  className="w-full px-3 py-2.5 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary text-sm"
-                >
-                  <option value="">{t("casesPage.chooseClient")}</option>
-                  {clients.map((client) => (
-                    <option key={client.id} value={client.id}>
-                      {client.name} {client.email ? `(${client.email})` : ""}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="flex gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowAssignClientModal(false);
-                    setSelectedCaseForAssignment(null);
-                    setSelectedClientId(null);
-                  }}
-                  className="flex-1 px-4 py-2.5 border border-slate-200 rounded-xl text-sm font-medium hover:bg-slate-50 transition-colors"
-                >
-                  {t("casesPage.cancel")}
-                </button>
-                <button
-                  onClick={handleAssignClient}
-                  disabled={!selectedClientId || assigning}
-                  className="flex-1 px-4 py-2.5 bg-primary text-primary-foreground rounded-xl text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-60 flex items-center justify-center gap-2"
-                >
-                  {assigning ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : null}
-                  {assigning
-                    ? t("casesPage.assigning")
-                    : t("casesPage.assignClient")}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <Modal
+        open={showAssignClientModal}
+        onClose={closeAssignClientModal}
+        title={t("casesPage.assignClientModalTitle")}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={closeAssignClientModal}
+              className="flex-1 px-4 py-2.5 border border-slate-200 rounded-xl text-sm font-medium hover:bg-slate-50 transition-colors"
+            >
+              {t("casesPage.cancel")}
+            </button>
+            <button
+              type="button"
+              onClick={handleAssignClient}
+              disabled={!selectedClientId || assigning}
+              className="flex-1 px-4 py-2.5 bg-primary text-primary-foreground rounded-xl text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-60 flex items-center justify-center gap-2"
+            >
+              {assigning ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : null}
+              {assigning
+                ? t("casesPage.assigning")
+                : t("casesPage.assignClient")}
+            </button>
+          </>
+        }
+      >
+        <label
+          htmlFor="assign-client-select"
+          className="block text-sm font-semibold text-slate-700 mb-2"
+        >
+          {t("casesPage.selectClient")}
+        </label>
+        <select
+          id="assign-client-select"
+          value={selectedClientId || ""}
+          onChange={(e) => setSelectedClientId(Number(e.target.value))}
+          className="w-full px-3 py-2.5 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary text-sm"
+        >
+          <option value="">{t("casesPage.chooseClient")}</option>
+          {clients.map((client) => (
+            <option key={client.id} value={client.id}>
+              {client.name} {client.email ? `(${client.email})` : ""}
+            </option>
+          ))}
+        </select>
+      </Modal>
 
       {/* Assign Lawyer Modal */}
-      {showAssignLawyerModal && (
-        <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl shadow-2xl p-6 w-full max-w-md">
-            <div className="flex items-center justify-between mb-6">
-              <h2 className="text-xl font-bold text-slate-800">
-                {t("casesPage.assignLawyerModalTitle", {
-                  defaultValue: "Assign Lawyer",
-                })}
-              </h2>
-              <button
-                onClick={() => {
-                  setShowAssignLawyerModal(false);
-                  setSelectedCaseForLawyerAssignment(null);
-                  setSelectedLawyerId(null);
-                }}
-                className="p-1.5 hover:bg-slate-100 rounded-lg transition-colors"
-              >
-                <X className="h-5 w-5 text-slate-400" />
-              </button>
-            </div>
-            <div className="space-y-4">
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-2">
-                  {t("casesPage.selectLawyer", {
-                    defaultValue: "Select Lawyer",
-                  })}
-                </label>
-                <select
-                  value={selectedLawyerId || ""}
-                  onChange={(e) =>
-                    setSelectedLawyerId(Number(e.target.value) || null)
-                  }
-                  className="w-full px-3 py-2.5 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary text-sm"
-                >
-                  <option value="">
-                    {t("casesPage.unassigned", { defaultValue: "Unassigned" })}
-                  </option>
-                  {teamMembers.map((member: any) => (
-                    <option key={member.id} value={member.id}>
-                      {member.full_name || member.email}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="flex gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowAssignLawyerModal(false);
-                    setSelectedCaseForLawyerAssignment(null);
-                    setSelectedLawyerId(null);
-                  }}
-                  className="flex-1 px-4 py-2.5 border border-slate-200 rounded-xl text-sm font-medium hover:bg-slate-50 transition-colors"
-                >
-                  {t("casesPage.cancel")}
-                </button>
-                <button
-                  onClick={handleAssignLawyerSubmit}
-                  disabled={assigning}
-                  className="flex-1 px-4 py-2.5 bg-primary text-primary-foreground rounded-xl text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-60 flex items-center justify-center gap-2"
-                >
-                  {assigning ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : null}
-                  {assigning
-                    ? t("casesPage.assigning")
-                    : t("casesPage.assignLawyer", {
-                        defaultValue: "Assign Lawyer",
-                      })}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <Modal
+        open={showAssignLawyerModal}
+        onClose={closeAssignLawyerModal}
+        title={t("casesPage.assignLawyerModalTitle")}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={closeAssignLawyerModal}
+              className="flex-1 px-4 py-2.5 border border-slate-200 rounded-xl text-sm font-medium hover:bg-slate-50 transition-colors"
+            >
+              {t("casesPage.cancel")}
+            </button>
+            <button
+              type="button"
+              onClick={handleAssignLawyerSubmit}
+              disabled={assigning}
+              className="flex-1 px-4 py-2.5 bg-primary text-primary-foreground rounded-xl text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-60 flex items-center justify-center gap-2"
+            >
+              {assigning ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : null}
+              {assigning
+                ? t("casesPage.assigning")
+                : t("casesPage.assignLawyer")}
+            </button>
+          </>
+        }
+      >
+        <label
+          htmlFor="assign-lawyer-select"
+          className="block text-sm font-semibold text-slate-700 mb-2"
+        >
+          {t("casesPage.selectLawyer")}
+        </label>
+        <select
+          id="assign-lawyer-select"
+          value={selectedLawyerId || ""}
+          onChange={(e) =>
+            setSelectedLawyerId(Number(e.target.value) || null)
+          }
+          className="w-full px-3 py-2.5 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary text-sm"
+        >
+          <option value="">{t("casesPage.unassigned")}</option>
+          {teamMembers.map((member: any) => (
+            <option key={member.id} value={member.id}>
+              {member.full_name || member.email}
+            </option>
+          ))}
+        </select>
+      </Modal>
     </div>
   );
 }

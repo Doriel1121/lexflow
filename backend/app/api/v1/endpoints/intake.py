@@ -17,24 +17,22 @@ We write to:   documents (case_id), deadlines (confirm), cases (status)
 
 from __future__ import annotations
 
-import re
 import logging
 from datetime import datetime, timedelta
-from typing import Optional, List
+from typing import Optional
 from pydantic import BaseModel
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, desc
+from sqlalchemy import desc, or_, select
 from sqlalchemy.orm import selectinload
 
 from app.core.dependencies import get_db, RoleChecker, get_current_org
 from app.db.models.user import User, UserRole
 from app.db.models.document import Document, DocumentProcessingStatus
 from app.db.models.document_metadata import DocumentMetadata
-from app.db.models.case import Case, CaseStatus
-from app.db.models.client import Client
-from app.db.models.deadline import Deadline, DeadlineType
+from app.db.models.case import Case
+from app.db.models.deadline import Deadline
 from app.services.audit import log_audit
 
 logger = logging.getLogger(__name__)
@@ -58,18 +56,50 @@ PRIORITY_LOW    = "low"
 # ─── Helpers ─────────────────────────────────────────────────────────────────
 
 def _days_until(dt: datetime) -> int:
-    return (dt.date() - datetime.utcnow().date()).days
+    from app.core.timeutil import days_until
+
+    return days_until(dt)
+
+
+# A date this far in the past when the document arrived is history (a contract's old
+# delivery date, a letter's reference date), not an action item. A court deadline missed
+# by a few days when the decision arrives still counts — that one is urgent.
+_HISTORY_GRACE_DAYS = 14
+
+
+def _is_historical(deadline, doc: Document) -> bool:
+    arrived = doc.email_received_at or doc.created_at
+    if not arrived or not deadline.deadline_date:
+        return False
+    when = deadline.deadline_date.replace(tzinfo=None)
+    return when < arrived.replace(tzinfo=None) - timedelta(days=_HISTORY_GRACE_DAYS)
+
+
+def _active_deadlines(deadlines: list, doc: Optional[Document] = None) -> list:
+    """Deadlines that drive priority and the insight line: not dismissed by a person, and
+    not already long past when the document arrived."""
+    from app.db.models.deadline import DeadlineStatus
+
+    return [
+        d for d in deadlines or []
+        if getattr(d, "status", None) != DeadlineStatus.DISMISSED.value
+        and not getattr(d, "is_completed", False)
+        and not (doc is not None and _is_historical(d, doc))
+    ]
 
 
 def _derive_priority(doc: Document, deadlines: list) -> str:
-    """Rule-based priority from deadline proximity and doc status."""
+    """Rule-based priority from deadline proximity and doc status. Court and filing
+    deadlines a month out still need attention now (preparing a statement of defence or
+    affidavits takes weeks), so anything within 30 days is at least medium."""
+    deadlines = _active_deadlines(deadlines, doc)
     if deadlines:
         closest = min(_days_until(d.deadline_date) for d in deadlines)
         if closest <= 3:
             return PRIORITY_URGENT
         if closest <= 7:
             return PRIORITY_HIGH
-        if closest <= 14:
+        if closest <= 30:
             return PRIORITY_MEDIUM
     if doc.processing_status == DocumentProcessingStatus.FAILED:
         return PRIORITY_HIGH
@@ -91,6 +121,7 @@ def _build_ai_insight(doc: Document, metadata: Optional[DocumentMetadata], deadl
     """Build a short human-readable insight sentence from existing AI data."""
     parts = []
 
+    deadlines = _active_deadlines(deadlines, doc)
     if deadlines:
         closest_days = min(_days_until(d.deadline_date) for d in deadlines)
         if closest_days < 0:
@@ -160,10 +191,15 @@ async def list_intake_items(
     query = (
         select(Document)
         .options(selectinload(Document.deadlines))
-        .where(Document.ingestion_method == "email_inbound")
+        # Court documents arrive by email intake and by the נט המשפט Connector.
+        .where(Document.ingestion_method.in_(["email_inbound", "netlaw_sync"]))
     )
-    if org_id:
-        query = query.where(Document.organization_id == org_id)
+    query = query.where(Document.organization_id == org_id)
+    if status_filter == "dismissed":
+        query = query.where(Document.classification == "Dismissed")
+    else:
+        # Dismissing an item removes it from the queue (it is still kept as a document).
+        query = query.where(or_(Document.classification.is_(None), Document.classification != "Dismissed"))
 
     result = await db.execute(query.order_by(desc(Document.email_received_at)).limit(500))
     docs = result.scalars().all()
@@ -182,7 +218,7 @@ async def list_intake_items(
         priority = _derive_priority(doc, deadlines)
         derived_status = _derive_status(doc)
 
-        if status_filter and derived_status != status_filter:
+        if status_filter and status_filter != "dismissed" and derived_status != status_filter:
             continue
 
         suggestion = await _suggest_case(db, doc, meta, org_id)
@@ -201,7 +237,9 @@ async def list_intake_items(
             "case_id": doc.case_id,
             "suggested_case": suggestion,
             "deadline_count": len(deadlines),
-            "nearest_deadline_days": min((_days_until(d.deadline_date) for d in deadlines), default=None),
+            "nearest_deadline_days": min(
+                (_days_until(d.deadline_date) for d in _active_deadlines(deadlines, doc)), default=None
+            ),
         })
 
     # Sort: urgent first, then high, then by received desc
@@ -255,8 +293,8 @@ async def get_intake_item(
     doc = result.scalars().first()
     if not doc:
         raise HTTPException(status_code=404, detail="Intake item not found")
-    if org_id and doc.organization_id != org_id:
-        raise HTTPException(status_code=403, detail="Access denied")
+    if doc.organization_id != org_id:
+        raise HTTPException(status_code=404, detail="Intake item not found")
 
     meta = doc.document_metadata
     deadlines = list(doc.deadlines or [])
@@ -313,6 +351,7 @@ async def get_intake_item(
                     "description": d.description,
                     "days_until": _days_until(d.deadline_date),
                     "confidence": d.confidence_score,
+                    "historical": _is_historical(d, doc),
                 }
                 for d in deadlines
             ],
@@ -344,18 +383,31 @@ async def confirm_intake_item(
       4. Audit log
     """
     doc = await db.get(Document, doc_id)
-    if not doc:
+    if not doc or doc.organization_id != org_id:
         raise HTTPException(status_code=404, detail="Document not found")
-    if org_id and doc.organization_id != org_id:
-        raise HTTPException(status_code=403, detail="Access denied")
 
     case = await db.get(Case, body.case_id)
-    if not case:
+    if not case or case.organization_id != org_id:
         raise HTTPException(status_code=404, detail="Case not found")
+    if body.lawyer_id:
+        lawyer = await db.get(User, body.lawyer_id)
+        if not lawyer or lawyer.organization_id != org_id or not lawyer.is_active:
+            raise HTTPException(status_code=400, detail="Lawyer not found")
 
-    # 1. Link document → case
+    # 1. Link document → case, and the court case number(s) it carries → case, so the
+    #    court's next documents and hearings for that number route here automatically.
     doc.case_id = body.case_id
     db.add(doc)
+    from app.services import court_links
+
+    meta_row = (
+        await db.execute(select(DocumentMetadata).where(DocumentMetadata.document_id == doc_id))
+    ).scalars().first()
+    # The text's own form keeps the court prefix ('ת"א 34567-08-26'); AI metadata often drops it.
+    numbers = court_links.numbers_in(f"{doc.email_subject or ''} {(doc.content or '')[:4000]}") or list(
+        (meta_row.case_numbers if meta_row else None) or []
+    )
+    await court_links.link_numbers_to_case(db, org_id, body.case_id, numbers)
 
     # 2. Optionally assign lawyer to case
     if body.lawyer_id:
@@ -364,12 +416,17 @@ async def confirm_intake_item(
 
     # 3. Confirm extracted deadlines (link them to the case)
     if body.confirm_deadlines:
+        from datetime import datetime as _dt
+
         result = await db.execute(
-            select(Deadline).where(Deadline.document_id == doc_id)
+            select(Deadline).where(Deadline.document_id == doc_id, Deadline.organization_id == org_id)
         )
         for deadline in result.scalars().all():
             deadline.case_id = body.case_id
-            deadline.organization_id = org_id
+            if deadline.status == "suggested":
+                deadline.status = "confirmed"
+                deadline.confirmed_by_id = current_user.id
+                deadline.confirmed_at = _dt.utcnow()
             db.add(deadline)
 
     await db.commit()
@@ -399,7 +456,7 @@ async def dismiss_intake_item(
 ):
     """Mark intake item as dismissed (classification = 'Dismissed')."""
     doc = await db.get(Document, doc_id)
-    if not doc or (org_id and doc.organization_id != org_id):
+    if not doc or doc.organization_id != org_id:
         raise HTTPException(status_code=404, detail="Not found")
 
     doc.classification = "Dismissed"

@@ -1,5 +1,5 @@
-from pydantic import BaseModel, Field
-from typing import Optional, List, Any
+from pydantic import BaseModel
+from typing import Optional, List
 
 # Local Israeli Gov Data Responses
 class LocalRiskMatchedEntity(BaseModel):

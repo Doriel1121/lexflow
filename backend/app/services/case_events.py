@@ -2,7 +2,6 @@
 Case Event helpers — utility functions for recording timeline events.
 """
 
-from datetime import datetime
 from typing import Any, Dict, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession

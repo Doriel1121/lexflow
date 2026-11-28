@@ -5,8 +5,11 @@
  */
 
 import { useCallback, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { CourtBundleSummary, Workflow } from "../../services/workflows";
 import workflowsApi from "../../services/workflows";
+import { useSnackbar } from "../../context/SnackbarContext";
+import { getApiErrorMessage } from "../../lib/apiError";
 
 interface Props {
   workflow: Workflow;
@@ -14,18 +17,19 @@ interface Props {
   onBundleUpdated?: (bundle: CourtBundleSummary) => void;
 }
 
+/** Stage keys under workflows.bundle.stages.* in the locale files. */
 const ASSEMBLY_STAGES = [
-  "Resolving approved draft",
-  "Rendering draft to PDF",
-  "Collecting attachments",
-  "Normalizing PDFs",
-  "Applying redactions",
-  "Generating table of contents",
-  "Merging documents",
-  "Adding pagination",
-  "Validating size",
-  "Splitting into court chunks",
-  "Persisting manifest",
+  "resolveDraft",
+  "renderPdf",
+  "collectAttachments",
+  "normalizePdfs",
+  "applyRedactions",
+  "tableOfContents",
+  "mergeDocuments",
+  "pagination",
+  "validateSize",
+  "splitChunks",
+  "persistManifest",
 ];
 
 function formatBytes(bytes: number): string {
@@ -35,7 +39,10 @@ function formatBytes(bytes: number): string {
 }
 
 export function BundleAssemblyPanel({ workflow, bundle, onBundleUpdated }: Props) {
+  const { t } = useTranslation();
+  const { showSnackbar } = useSnackbar();
   const [loading, setLoading] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [chunks, setChunks] = useState<any[]>([]);
   const [chunksLoaded, setChunksLoaded] = useState(false);
 
@@ -62,6 +69,30 @@ export function BundleAssemblyPanel({ workflow, bundle, onBundleUpdated }: Props
     }
   }, [workflow, bundle, onBundleUpdated]);
 
+  // The download endpoint is authorized; fetch it through the shared client
+  // instead of linking to the API directly.
+  // TODO(backend): /v1/bundles/{id}/download currently returns the artifact's
+  // stored `storage_url` (may be long-lived). Switch to a short-lived signed
+  // URL like documents' download-url before enabling legal workflows.
+  const handleDownload = useCallback(async () => {
+    if (!bundle) return;
+    setDownloading(true);
+    try {
+      const { download_url, filename } = await workflowsApi.getBundleDownload(bundle.id);
+      const anchor = document.createElement("a");
+      anchor.href = download_url;
+      anchor.download = filename || `bundle-${bundle.id}.pdf`;
+      anchor.rel = "noopener";
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+    } catch (err) {
+      showSnackbar(getApiErrorMessage(err, t("workflows.bundle.downloadFailed")), { type: "error" });
+    } finally {
+      setDownloading(false);
+    }
+  }, [bundle, showSnackbar, t]);
+
   const handleLoadChunks = useCallback(async () => {
     if (!bundle) return;
     try {
@@ -86,11 +117,11 @@ export function BundleAssemblyPanel({ workflow, bundle, onBundleUpdated }: Props
       <div className="px-4 py-3 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
         <div>
           <h2 className="text-sm font-semibold text-slate-700 uppercase tracking-wide">
-            Court Bundle Assembly
+            {t("workflows.bundle.title")}
           </h2>
           {bundle && (
-            <p className="text-xs text-slate-500 mt-0.5">
-              Bundle #{bundle.id} ·{" "}
+            <p className="text-xs text-slate-600 mt-0.5">
+              {t("workflows.bundle.number", { id: bundle.id })} ·{" "}
               <span
                 className={
                   bundle.status === "READY"
@@ -99,27 +130,28 @@ export function BundleAssemblyPanel({ workflow, bundle, onBundleUpdated }: Props
                     ? "text-red-600 font-medium"
                     : bundle.status === "ASSEMBLING"
                     ? "text-blue-600 font-medium"
-                    : "text-slate-500"
+                    : "text-slate-600"
                 }
               >
-                {bundle.status}
+                {t(`workflows.bundle.status.${bundle.status}`, { defaultValue: bundle.status })}
               </span>{" "}
-              · Max {formatBytes(bundle.max_chunk_bytes)} per chunk
+              · {t("workflows.bundle.maxPerChunk", { size: formatBytes(bundle.max_chunk_bytes) })}
             </p>
           )}
         </div>
         {canAssemble && (
           <button
             id="bundle-assemble-btn"
+            type="button"
             onClick={handleAssemble}
             disabled={loading}
             className="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 disabled:opacity-50 transition-colors"
           >
             {loading
-              ? "Starting…"
+              ? t("workflows.starting")
               : bundle?.status === "FAILED"
-              ? "Retry Assembly"
-              : "Start Assembly"}
+              ? t("workflows.bundle.retry")
+              : t("workflows.bundle.start")}
           </button>
         )}
       </div>
@@ -127,10 +159,10 @@ export function BundleAssemblyPanel({ workflow, bundle, onBundleUpdated }: Props
       <div className="p-4 space-y-4">
         {/* Assembly stages checklist */}
         <div>
-          <p className="text-xs font-medium text-slate-500 uppercase tracking-wide mb-2">
-            Assembly Stages
+          <p className="text-xs font-medium text-slate-600 uppercase tracking-wide mb-2">
+            {t("workflows.bundle.stagesTitle")}
           </p>
-          <div className="space-y-1.5">
+          <ul className="space-y-1.5">
             {ASSEMBLY_STAGES.map((stage, idx) => {
               const isAssembling =
                 bundle?.status === "ASSEMBLING" ||
@@ -143,31 +175,31 @@ export function BundleAssemblyPanel({ workflow, bundle, onBundleUpdated }: Props
                 idx < Math.floor((Date.now() / 800) % ASSEMBLY_STAGES.length);
 
               return (
-                <div
+                <li
                   key={stage}
                   className={`flex items-center gap-2 text-sm ${
                     completed
                       ? "text-emerald-700"
                       : active
-                      ? "text-blue-600"
-                      : "text-slate-400"
+                      ? "text-blue-700"
+                      : "text-slate-500"
                   }`}
                 >
-                  <span className="text-base leading-none">
+                  <span className="text-base leading-none" aria-hidden="true">
                     {completed ? "✅" : active ? "⚙️" : "○"}
                   </span>
-                  <span>{stage}</span>
-                </div>
+                  <span>{t(`workflows.bundle.stages.${stage}`)}</span>
+                </li>
               );
             })}
-          </div>
+          </ul>
         </div>
 
         {/* Error display */}
         {bundle?.error && (
           <div className="rounded-lg bg-red-50 border border-red-200 p-3">
             <p className="text-sm font-medium text-red-700 mb-1">
-              Assembly Failed
+              {t("workflows.bundle.failed")}
             </p>
             <pre className="text-xs text-red-600 whitespace-pre-wrap">
               {JSON.stringify(bundle.error, null, 2)}
@@ -178,7 +210,7 @@ export function BundleAssemblyPanel({ workflow, bundle, onBundleUpdated }: Props
         {/* Manifest summary */}
         {bundle?.manifest && Object.keys(bundle.manifest).length > 0 && (
           <div className="rounded-lg bg-slate-50 border border-slate-200 p-3">
-            <p className="text-sm font-medium text-slate-700 mb-1">Manifest</p>
+            <p className="text-sm font-medium text-slate-700 mb-1">{t("workflows.bundle.manifest")}</p>
             <pre className="text-xs text-slate-600 whitespace-pre-wrap overflow-auto max-h-40">
               {JSON.stringify(bundle.manifest, null, 2)}
             </pre>
@@ -188,21 +220,23 @@ export function BundleAssemblyPanel({ workflow, bundle, onBundleUpdated }: Props
         {/* Download final bundle */}
         {bundle?.status === "READY" && bundle.final_artifact_id && (
           <div className="flex flex-wrap gap-2">
-            <a
+            <button
               id="download-bundle-link"
-              href={`${import.meta.env.VITE_API_BASE_URL || "http://localhost:8000"}/api/v1/bundles/${bundle.id}/download`}
-              download
-              className="flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 transition-colors"
+              type="button"
+              onClick={handleDownload}
+              disabled={downloading}
+              className="flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-700 text-white text-sm font-medium hover:bg-emerald-800 disabled:opacity-50 transition-colors"
             >
-              ↓ Download Final Bundle
-            </a>
+              <span aria-hidden="true">↓</span> {t("workflows.bundle.download")}
+            </button>
 
             {!chunksLoaded ? (
               <button
+                type="button"
                 onClick={handleLoadChunks}
                 className="px-4 py-2 rounded-lg border border-slate-200 text-slate-600 text-sm font-medium hover:bg-slate-50 transition-colors"
               >
-                Show Chunks
+                {t("workflows.bundle.showChunks")}
               </button>
             ) : null}
           </div>
@@ -211,8 +245,8 @@ export function BundleAssemblyPanel({ workflow, bundle, onBundleUpdated }: Props
         {/* Chunks list */}
         {chunksLoaded && chunks.length > 0 && (
           <div>
-            <p className="text-xs font-medium text-slate-500 uppercase tracking-wide mb-2">
-              Court Chunks ({chunks.length})
+            <p className="text-xs font-medium text-slate-600 uppercase tracking-wide mb-2">
+              {t("workflows.bundle.chunks", { count: chunks.length })}
             </p>
             <div className="space-y-1">
               {chunks.map((chunk) => (
@@ -221,8 +255,8 @@ export function BundleAssemblyPanel({ workflow, bundle, onBundleUpdated }: Props
                   className="flex items-center justify-between text-sm py-1.5 px-2 rounded hover:bg-slate-50"
                 >
                   <span className="text-slate-700">{chunk.label}</span>
-                  <span className="text-slate-400 text-xs">
-                    Pages {chunk.page_start}–{chunk.page_end}
+                  <span className="text-slate-600 text-xs">
+                    {t("workflows.bundle.pages", { start: chunk.page_start, end: chunk.page_end })}
                   </span>
                 </div>
               ))}

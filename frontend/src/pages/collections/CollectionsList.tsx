@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   useFloating,
   autoUpdate,
@@ -15,6 +15,7 @@ import api from "../../services/api";
 import { Tag } from "../../types";
 import { useSnackbar } from "../../context/SnackbarContext";
 import { useConfirm } from "../../context/ConfirmContext";
+import { Modal } from "../../components/ui/Modal";
 import {
   FolderGit2,
   Hash,
@@ -27,22 +28,26 @@ import {
   RefreshCw,
   MoreVertical,
   ChevronDown,
-  X,
   Lock,
   User,
   Sparkles,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 
+// API category value → key under `collections.categories.*`
+const CATEGORY_LABEL_KEYS: Record<string, string> = {
+  client_id: "clientId",
+  person: "person",
+  project: "project",
+  organization: "organization",
+  case_type: "caseType",
+  document_type: "documentType",
+  ai_tag: "aiTag",
+};
+
 const CATEGORIES = [
-  { key: "", label: "All" },
-  { key: "client_id", label: "Client ID" },
-  { key: "person", label: "Person" },
-  { key: "project", label: "Project" },
-  { key: "organization", label: "Organization" },
-  { key: "case_type", label: "Case Type" },
-  { key: "document_type", label: "Document Type" },
-  { key: "ai_tag", label: "AI Tag" },
+  { key: "", labelKey: "all" },
+  ...Object.entries(CATEGORY_LABEL_KEYS).map(([key, labelKey]) => ({ key, labelKey })),
 ];
 
 // Global const categories — system-managed, not user-editable
@@ -68,6 +73,14 @@ export function CollectionsList() {
   const [editName, setEditName] = useState("");
   const [editSaving, setEditSaving] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
+  const editInputRef = useRef<HTMLInputElement>(null);
+  const isEditOpen = editingTag !== null;
+
+  // Focus the name field once the dialog is open. Runs after the Modal's own
+  // effect (child effects run first), which has already recorded the opener.
+  useEffect(() => {
+    if (isEditOpen) editInputRef.current?.focus();
+  }, [isEditOpen]);
 
   const { refs, floatingStyles, context } = useFloating({
     open: openDropdownId !== null,
@@ -108,11 +121,9 @@ export function CollectionsList() {
     setSyncing(true);
     try {
       const res = await api.post("/v1/documents/assign-collections-bulk");
+      const synced = res.data?.synced ?? 0;
       showSnackbar(
-        t("collections.syncSuccess", {
-          synced: res.data?.synced ?? 0,
-          defaultValue: `Synced ${res.data?.synced ?? 0} document(s)`,
-        }),
+        t("collections.syncSuccess", { count: synced, synced }),
         { type: "success" },
       );
       setTimeout(() => fetchTags(activeCategory), 2000);
@@ -177,6 +188,9 @@ export function CollectionsList() {
   // ── Edit / Rename ─────────────────────────────────────────────────────
 
   const openEditModal = (tag: Tag) => {
+    // The row menu unmounts when the dialog opens; move focus back to the row's
+    // menu button first so the dialog restores focus there on close.
+    dropdownButtonElement?.focus();
     setOpenDropdownId(null);
     setEditingTag(tag);
     setEditName(tag.name);
@@ -251,7 +265,10 @@ export function CollectionsList() {
   };
 
   const formatCategoryName = (cat?: string) => {
-    if (!cat) return "General";
+    if (!cat) return t("collections.categories.general");
+    const labelKey = CATEGORY_LABEL_KEYS[cat];
+    if (labelKey) return t(`collections.categories.${labelKey}`);
+    // Unknown category from the API: show the raw value, humanized.
     return cat.split("_").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
   };
 
@@ -271,7 +288,7 @@ export function CollectionsList() {
         <div className="p-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 flex-1">
             <div className="relative flex-1 max-w-md">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+              <Search className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
               <input
                 type="text"
                 placeholder={t("collections.searchPlaceholder")}
@@ -284,13 +301,16 @@ export function CollectionsList() {
               <select
                 value={activeCategory}
                 onChange={(e) => setActiveCategory(e.target.value)}
+                aria-label={t("collections.category")}
                 className="appearance-none ps-4 pe-10 py-2 bg-white border border-slate-200 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
               >
                 {CATEGORIES.map((cat) => (
-                  <option key={cat.key} value={cat.key}>{cat.label}</option>
+                  <option key={cat.key} value={cat.key}>
+                    {t(`collections.categories.${cat.labelKey}`)}
+                  </option>
                 ))}
               </select>
-              <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none" />
+              <ChevronDown className="absolute end-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none" />
             </div>
           </div>
           <button
@@ -320,17 +340,17 @@ export function CollectionsList() {
             <table className="w-full text-sm">
               <thead className="bg-slate-50 text-slate-700 font-semibold border-b border-slate-200">
                 <tr>
-                  <th className="px-4 py-2.5 text-left text-xs uppercase tracking-wider w-12"></th>
-                  <th className="px-2 py-2.5 text-left text-xs uppercase tracking-wider">
+                  <th className="px-4 py-2.5 text-start text-xs uppercase tracking-wider w-12"></th>
+                  <th className="px-2 py-2.5 text-start text-xs uppercase tracking-wider">
                     {t("collections.collectionName")}
                   </th>
-                  <th className="px-2 py-2.5 text-left text-xs uppercase tracking-wider w-40">
+                  <th className="px-2 py-2.5 text-start text-xs uppercase tracking-wider w-40">
                     {t("collections.category")}
                   </th>
                   <th className="px-2 py-2.5 text-center text-xs uppercase tracking-wider w-28">
                     {t("collections.documents")}
                   </th>
-                  <th className="px-2 py-2.5 text-right text-xs uppercase tracking-wider w-12"></th>
+                  <th className="px-2 py-2.5 text-end text-xs uppercase tracking-wider w-12"></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 bg-white">
@@ -355,11 +375,14 @@ export function CollectionsList() {
                             </span>
                             {isSystem && (
                               <div title={t("collections.systemCollection")}>
-                                <Lock className="h-3 w-3 text-slate-300 shrink-0" />
+                                <Lock className="h-3 w-3 text-slate-300 shrink-0" aria-hidden="true" />
+                                <span className="sr-only">{t("collections.systemCollection")}</span>
                               </div>
                             )}
                           </div>
-                          <span className="text-xs text-slate-500">ID: {tag.id}</span>
+                          <span className="text-xs text-slate-500">
+                            {t("collections.idLabel", { id: tag.id })}
+                          </span>
                         </div>
                       </td>
                       <td className="px-2 py-2.5">
@@ -370,9 +393,13 @@ export function CollectionsList() {
                       <td className="px-2 py-2.5 text-center text-sm text-slate-700">
                         {tag.document_count ?? 0}
                       </td>
-                      <td className="px-2 py-2.5 text-right relative">
+                      <td className="px-2 py-2.5 text-end relative">
                         <button
-                          className="p-1 hover:bg-slate-200 rounded text-slate-400 hover:text-slate-600 opacity-0 group-hover:opacity-100 transition-all"
+                          type="button"
+                          aria-label={t("collections.rowActions", { name: tag.name })}
+                          aria-haspopup="menu"
+                          aria-expanded={openDropdownId === tag.id}
+                          className="p-1 hover:bg-slate-200 rounded text-slate-400 hover:text-slate-600 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-all"
                           onClick={(e) => {
                             e.stopPropagation();
                             setDropdownButtonElement(
@@ -381,7 +408,7 @@ export function CollectionsList() {
                             setOpenDropdownId(openDropdownId === tag.id ? null : tag.id);
                           }}
                         >
-                          <MoreVertical className="h-4 w-4" />
+                          <MoreVertical className="h-4 w-4" aria-hidden="true" />
                         </button>
                       </td>
                     </tr>
@@ -406,13 +433,13 @@ export function CollectionsList() {
             >
               <div className="py-1">
                 <button
-                  className="w-full text-left px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
+                  className="w-full text-start px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
                   onClick={() => { navigate(`/collections/${openDropdownId}`); setOpenDropdownId(null); }}
                 >
                   {t("collections.viewCollection")}
                 </button>
                 <button
-                  className={`w-full text-left px-3 py-2 text-sm flex items-center gap-2 ${isSystem ? "text-slate-300 cursor-not-allowed" : "text-slate-700 hover:bg-slate-50"}`}
+                  className={`w-full text-start px-3 py-2 text-sm flex items-center gap-2 ${isSystem ? "text-slate-300 cursor-not-allowed" : "text-slate-700 hover:bg-slate-50"}`}
                   disabled={isSystem}
                   onClick={() => !isSystem && openEditModal(tag)}
                   title={isSystem ? t("collections.systemCollection") : undefined}
@@ -422,7 +449,7 @@ export function CollectionsList() {
                 </button>
                 <hr className="my-1 border-slate-100" />
                 <button
-                  className={`w-full text-left px-3 py-2 text-sm flex items-center gap-2 ${isSystem ? "text-slate-300 cursor-not-allowed" : "text-red-600 hover:bg-red-50"}`}
+                  className={`w-full text-start px-3 py-2 text-sm flex items-center gap-2 ${isSystem ? "text-slate-300 cursor-not-allowed" : "text-red-600 hover:bg-red-50"}`}
                   disabled={isSystem}
                   onClick={() => !isSystem && handleDelete(tag)}
                   title={isSystem ? t("collections.systemCollection") : undefined}
@@ -437,79 +464,77 @@ export function CollectionsList() {
       </div>
 
       {/* Edit / Rename Modal */}
-      {editingTag && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm"
-          onClick={() => setEditingTag(null)}
-        >
-          <div
-            className="bg-white rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden animate-in zoom-in-95 duration-200"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between p-5 border-b border-slate-100">
-              <h3 className="font-bold text-slate-900">{t("collections.editModalTitle")}</h3>
-              <button
-                onClick={() => setEditingTag(null)}
-                className="p-1.5 text-slate-400 hover:bg-slate-100 rounded-lg transition-colors"
-              >
-                <X className="h-4 w-4" />
-              </button>
+      <Modal
+        open={isEditOpen}
+        onClose={() => setEditingTag(null)}
+        title={t("collections.editModalTitle")}
+        size="sm"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setEditingTag(null)}
+              className="flex-1 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-sm font-semibold transition-colors"
+            >
+              {t("common.cancel")}
+            </button>
+            <button
+              type="button"
+              onClick={handleEditSave}
+              disabled={editSaving || !editName.trim()}
+              className="flex-1 px-4 py-2.5 bg-primary hover:bg-primary/90 text-white rounded-xl text-sm font-semibold transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+            >
+              {editSaving && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+              {t("common.save")}
+            </button>
+          </>
+        }
+      >
+        {editingTag && (
+          <div className="space-y-4">
+            {/* Category — read-only */}
+            <div>
+              <p className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1.5">
+                {t("collections.category")}
+              </p>
+              <span className={`inline-flex px-2 py-0.5 rounded text-xs font-medium border ${getCategoryTheme(editingTag.category)}`}>
+                {formatCategoryName(editingTag.category)}
+              </span>
             </div>
 
-            <div className="p-5 space-y-4">
-              {/* Category — read-only */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1.5">
-                  {t("collections.category")}
-                </label>
-                <span className={`inline-flex px-2 py-0.5 rounded text-xs font-medium border ${getCategoryTheme(editingTag.category)}`}>
-                  {formatCategoryName(editingTag.category)}
-                </span>
-              </div>
-
-              {/* Name — editable */}
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                  {t("collections.editNameLabel")}
-                </label>
-                <input
-                  type="text"
-                  value={editName}
-                  onChange={(e) => { setEditName(e.target.value); setEditError(null); }}
-                  onKeyDown={(e) => e.key === "Enter" && handleEditSave()}
-                  placeholder={t("collections.editNamePlaceholder")}
-                  className={`w-full px-3 py-2.5 border rounded-xl text-sm outline-none transition-all ${
-                    editError
-                      ? "border-red-300 focus:ring-2 focus:ring-red-100"
-                      : "border-slate-200 focus:ring-2 focus:ring-primary/20 focus:border-primary"
-                  }`}
-                  autoFocus
-                />
-                {editError && (
-                  <p className="text-xs text-red-600 mt-1.5">{editError}</p>
-                )}
-              </div>
-            </div>
-
-            <div className="px-5 pb-5 flex gap-3">
-              <button
-                onClick={() => setEditingTag(null)}
-                className="flex-1 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-sm font-semibold transition-colors"
+            {/* Name — editable */}
+            <div>
+              <label
+                htmlFor="edit-collection-name"
+                className="block text-sm font-medium text-slate-700 mb-1.5"
               >
-                {t("common.cancel")}
-              </button>
-              <button
-                onClick={handleEditSave}
-                disabled={editSaving || !editName.trim()}
-                className="flex-1 px-4 py-2.5 bg-primary hover:bg-primary/90 text-white rounded-xl text-sm font-semibold transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
-              >
-                {editSaving && <Loader2 className="h-4 w-4 animate-spin" />}
-                {t("common.save")}
-              </button>
+                {t("collections.editNameLabel")}
+              </label>
+              <input
+                id="edit-collection-name"
+                ref={editInputRef}
+                type="text"
+                value={editName}
+                onChange={(e) => { setEditName(e.target.value); setEditError(null); }}
+                onKeyDown={(e) => e.key === "Enter" && handleEditSave()}
+                placeholder={t("collections.editNamePlaceholder")}
+                aria-invalid={editError ? true : undefined}
+                aria-describedby={editError ? "edit-collection-name-error" : undefined}
+                className={`w-full px-3 py-2.5 border rounded-xl text-sm outline-none transition-all ${
+                  editError
+                    ? "border-red-300 focus:ring-2 focus:ring-red-100"
+                    : "border-slate-200 focus:ring-2 focus:ring-primary/20 focus:border-primary"
+                }`}
+              />
+              {editError && (
+                <p id="edit-collection-name-error" role="alert" className="text-xs text-red-600 mt-1.5">
+                  {editError}
+                </p>
+              )}
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
     </div>
   );
 }

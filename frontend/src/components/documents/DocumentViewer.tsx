@@ -10,11 +10,21 @@ import {
   Building2,
   Sparkles,
 } from "lucide-react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import api from "../../services/api";
 import AskAI from "../ai/AskAI";
 import { useSnackbar } from "../../context/SnackbarContext";
 import { useTranslation } from "react-i18next";
+import { downloadDocument, getDocumentDownloadUrl } from "../../services/documents";
+import { getApiErrorMessage } from "../../lib/apiError";
+import { useDialogA11y } from "../../hooks/useDialogA11y";
+import { describeFailureReason } from "../../lib/documentStatus";
+import { FormattedAnswer } from "../ai/FormattedAnswer";
+import { datedEntries } from "../../lib/keyDates";
+import { formatDateIL } from "../../lib/datetime";
+
+const PREVIEWABLE_PDF = /\.pdf$/i;
+const PREVIEWABLE_IMAGE = /\.(png|jpe?g)$/i;
 
 const getDocumentViewerStatus = (document: any) => {
   const status = document?.processing_status ? String(document.processing_status).toLowerCase() : "completed";
@@ -150,8 +160,14 @@ const loadDocumentText = async (
 export function DocumentViewer() {
   const navigate = useNavigate();
   const { id } = useParams();
+  const [searchParams] = useSearchParams();
+  // `?page=N` (e.g. from an Ask AI citation) opens the PDF preview at that page.
+  const requestedPage = (() => {
+    const n = Number(searchParams.get("page"));
+    return Number.isInteger(n) && n > 0 ? n : null;
+  })();
   const { showSnackbar } = useSnackbar();
-  const { i18n, t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [activeTab, setActiveTab] = useState("summary");
   const [loading, setLoading] = useState(true);
   const [document, setDocument] = useState<any>(null);
@@ -165,6 +181,10 @@ export function DocumentViewer() {
   const [metadataLoaded, setMetadataLoaded] = useState(false);
   const [ocrLoaded, setOcrLoaded] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const deleteDialogRef = useDialogA11y<HTMLDivElement>(showDeleteConfirm, () => setShowDeleteConfirm(false));
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeTabRef = useRef(activeTab);
   const summaryLoadedRef = useRef(false);
@@ -173,7 +193,7 @@ export function DocumentViewer() {
 
   // Normalize OCR content: collapse single newlines into spaces, preserving paragraph breaks.
   const normalizeContent = (text: string | null | undefined): string => {
-    if (!text) return "No content available";
+    if (!text) return t("documentViewer.noContentAvailable");
     const paragraphs = text
       .replace(/\r\n/g, "\n")
       .split(/\n{2,}/)
@@ -278,6 +298,39 @@ export function DocumentViewer() {
     };
   }, [id]);
 
+  // Fresh short-lived preview URL every time a (previewable) document is
+  // opened — never cached.
+  const previewFilename: string | undefined = document?.filename;
+  useEffect(() => {
+    setPreviewUrl(null);
+    setPreviewError(false);
+    if (!id || !previewFilename) return;
+    if (!PREVIEWABLE_PDF.test(previewFilename) && !PREVIEWABLE_IMAGE.test(previewFilename)) return;
+    let cancelled = false;
+    getDocumentDownloadUrl(id, "inline")
+      .then(({ url }) => {
+        if (!cancelled) setPreviewUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setPreviewError(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [id, previewFilename]);
+
+  const handleDownload = async () => {
+    if (!id) return;
+    setDownloading(true);
+    try {
+      await downloadDocument(id);
+    } catch (err) {
+      showSnackbar(getApiErrorMessage(err, t("documentViewer.downloadFailed")), { type: "error" });
+    } finally {
+      setDownloading(false);
+    }
+  };
+
   useEffect(() => {
     if (!id || loading) return;
 
@@ -377,16 +430,28 @@ export function DocumentViewer() {
       navigate("/documents");
     } catch (error) {
       console.error("Failed to delete document:", error);
-      showSnackbar("Failed to delete document", { type: "error" });
+      showSnackbar(getApiErrorMessage(error, t("documentList.deleteFailed")), { type: "error" });
     } finally {
       setShowDeleteConfirm(false);
     }
   };
 
+  async function handleRetryAI() {
+    try {
+      await api.post(`/v1/documents/retry-ai-analysis/${id}`);
+      fetchDocumentData();
+      fetchSummaryData(true);
+      fetchMetadataData(true);
+      showSnackbar(t("documentList.retryAISuccess"), { type: "success" });
+    } catch (e) {
+      showSnackbar(getApiErrorMessage(e, t("documentList.retryAIFailed")), { type: "error" });
+    }
+  }
+
   if (loading) {
     return (
       <div className="h-[calc(100vh-8rem)] flex items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+        <Loader2 className="h-8 w-8 animate-spin text-primary" aria-label={t("common.loading")} />
       </div>
     );
   }
@@ -406,7 +471,9 @@ export function DocumentViewer() {
   const isMetadataReady = metadataLoaded;
   const isAIReady = Boolean(summary) || Boolean(metadata);
   const documentTags = Array.isArray(document.tags) ? document.tags : [];
-  const isRTL = i18n.language?.toLowerCase().startsWith("he");
+  // Only real calendar dates are listed; undated milestones ("within 30 days of …") are not.
+  const importantDates = datedEntries(summary?.key_dates);
+  const metadataDates = datedEntries(metadata?.dates);
 
   // --- INITIAL OCR LOADING STATE ---
   if (
@@ -432,7 +499,7 @@ export function DocumentViewer() {
             <div className="h-2 bg-slate-100 rounded overflow-hidden">
               <div className="h-full bg-blue-500 w-1/3 animate-[slide_2s_ease-in-out_infinite]"></div>
             </div>
-            <div className="flex items-center justify-center space-x-3 text-sm text-slate-400">
+            <div className="flex items-center justify-center gap-3 text-sm text-slate-600">
               <Loader2 className="h-4 w-4 animate-spin text-blue-500" />
               <span>{t("documentViewer.runningOcr")}</span>
             </div>
@@ -455,15 +522,27 @@ export function DocumentViewer() {
           <h2 className="text-xl font-bold text-slate-900 mb-2">
             {t("documentViewer.processingFailed")}
           </h2>
-          <p className="text-slate-500 text-sm mb-6 leading-relaxed">
+          <p className="text-slate-600 text-sm mb-6 leading-relaxed">
             {t("documentViewer.processingFailedDescription")}
           </p>
-          <div className="flex space-x-3 w-full">
+          {document.failure_reason && (
+            <p className="text-sm text-red-800 bg-red-50 border border-red-100 rounded-lg px-3 py-2 mb-6 w-full" dir="auto">
+              {t("documentViewer.failureReason", { reason: describeFailureReason(document.failure_reason, t) })}
+            </p>
+          )}
+          <div className="flex flex-col sm:flex-row gap-3 w-full">
             <button
               onClick={() => navigate("/documents")}
               className="flex-1 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-medium transition-colors"
             >
               {t("documentViewer.backToDocuments")}
+            </button>
+            <button
+              type="button"
+              onClick={handleRetryAI}
+              className="flex-1 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg font-medium transition-colors"
+            >
+              {t("documentViewer.retry")}
             </button>
             <button
               onClick={() => setShowDeleteConfirm(true)}
@@ -477,56 +556,65 @@ export function DocumentViewer() {
     );
   }
 
-  const handleRetryAI = async () => {
-    try {
-      await api.post(`/v1/documents/retry-ai-analysis/${id}`);
-      fetchDocumentData();
-      fetchSummaryData(true);
-      fetchMetadataData(true);
-      showSnackbar("Analysis retry queued.", { type: "success" });
-    } catch (e) {
-      showSnackbar("Failed to retry analysis.", { type: "error" });
-    }
-  };
+
+  const isPartial = (document.processing_stage || "").toLowerCase() === "completed_partial";
+  const isPdf = PREVIEWABLE_PDF.test(document.filename);
+  const isImage = PREVIEWABLE_IMAGE.test(document.filename);
 
   return (
-    <div className="h-[calc(100vh-8rem)] flex flex-col bg-background">
+    <div className="lg:h-[calc(100vh-8rem)] flex flex-col bg-background">
       {/* Viewer Header */}
-      <div className="bg-card border-b border-border p-4 flex items-center justify-between shrink-0">
-        <div className="flex items-center space-x-4">
+      <div className="bg-card border-b border-border p-4 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-4 min-w-0">
           <button
+            type="button"
             onClick={() => navigate("/documents")}
-            className="p-2 hover:bg-muted rounded-full text-muted-foreground transition-colors"
+            aria-label={t("documentViewer.backToDocuments")}
+            className="p-2 hover:bg-muted rounded-full text-slate-600 transition-colors"
           >
-            <ArrowLeft className="h-5 w-5" />
+            <ArrowLeft className="h-5 w-5 rtl:rotate-180" aria-hidden="true" />
           </button>
-          <div>
-            <div className="flex items-center space-x-2">
-              <h1 className="text-lg font-bold text-slate-800">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-lg font-bold text-slate-800 break-all" dir="auto">
                 {document.filename}
               </h1>
               {normalizedStatus === "failed" && (
-                <div className="flex items-center space-x-2 text-red-600 bg-red-50 px-2 py-0.5 rounded border border-red-100">
-                  <AlertTriangle className="h-3 w-3" />
-                  <span className="text-[10px] font-bold uppercase tracking-tight">
+                <div className="flex items-center gap-2 text-red-700 bg-red-50 px-2 py-0.5 rounded border border-red-200">
+                  <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                  <span className="text-xs font-bold uppercase tracking-tight">
                     {t("documentViewer.status.processingError")}
                   </span>
                   <button
+                    type="button"
                     onClick={handleRetryAI}
-                    className="text-[10px] underline hover:text-red-800 transition-colors"
+                    className="text-xs underline hover:text-red-900 transition-colors"
                   >
                     {t("documentViewer.retry")}
                   </button>
                 </div>
               )}
+              {isPartial && normalizedStatus !== "failed" && (
+                <span
+                  className="text-xs font-semibold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200"
+                  title={t("documentList.partialHint")}
+                >
+                  {t("documentList.partial")}
+                </span>
+              )}
             </div>
-            <div className="flex items-center space-x-2 text-xs text-muted-foreground">
+            {normalizedStatus === "failed" && document.failure_reason && (
+              <p className="mt-1 text-xs text-red-700" dir="auto">
+                {t("documentViewer.failureReason", { reason: describeFailureReason(document.failure_reason, t) })}
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 mt-0.5">
               <span
-                className={`px-1.5 py-0.5 rounded font-medium uppercase tracking-wider text-[10px] ${normalizedStatus === "completed" ? "bg-emerald-100 text-emerald-700" : normalizedStatus === "failed" ? "bg-red-100 text-red-700" : "bg-blue-100 text-blue-700 animate-pulse"}`}
+                className={`px-1.5 py-0.5 rounded font-medium uppercase tracking-wider text-xs ${normalizedStatus === "completed" ? "bg-emerald-100 text-emerald-800" : normalizedStatus === "failed" ? "bg-red-100 text-red-800" : "bg-blue-100 text-blue-800 animate-pulse"}`}
               >
                 {getDocumentViewerStatusLabel(normalizedStatus, document.processing_stage, t)}
               </span>
-              <span>•</span>
+              <span aria-hidden="true">•</span>
               <span>
                 {document.classification} •{" "}
                 {document.language?.toUpperCase() || t("documentViewer.unknown")} •{" "}
@@ -534,9 +622,9 @@ export function DocumentViewer() {
               </span>
               {document.ai_health?.analysis_mode === "chunked" && (
                 <>
-                  <span>•</span>
+                  <span aria-hidden="true">•</span>
                   <span
-                    className="px-1.5 py-0.5 rounded bg-violet-100 text-violet-800 text-[10px] font-semibold"
+                    className="px-1.5 py-0.5 rounded bg-violet-100 text-violet-800 text-xs font-semibold"
                     title={t("documentViewer.analysisModeChunkedHint")}
                   >
                     {t("documentViewer.analysisModeChunked", {
@@ -550,48 +638,66 @@ export function DocumentViewer() {
             </div>
           </div>
         </div>
-        <div className="flex items-center space-x-2">
-          <button className="p-2 hover:bg-muted rounded-lg text-muted-foreground">
-            <Download className="h-5 w-5" />
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleDownload}
+            disabled={downloading}
+            aria-label={t("documentList.download")}
+            title={t("documentList.download")}
+            className="p-2 hover:bg-muted rounded-lg text-slate-600 disabled:opacity-50"
+          >
+            {downloading ? (
+              <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Download className="h-5 w-5" aria-hidden="true" />
+            )}
           </button>
           <button
+            type="button"
             onClick={() => setShowDeleteConfirm(true)}
+            aria-label={t("documentList.delete")}
+            title={t("documentList.delete")}
             className="p-2 hover:bg-red-50 rounded-lg text-red-600 transition-colors"
           >
-            <Trash2 className="h-5 w-5" />
+            <Trash2 className="h-5 w-5" aria-hidden="true" />
           </button>
         </div>
       </div>
 
-      <div className="flex-1 flex overflow-hidden">
-        {/* Left Pane: Original Document (PDF/DOCX) */}
-        <div className="w-1/2 bg-slate-50 border-r border-border flex flex-col">
-          {document.s3_url &&
-          document.filename.toLowerCase().endsWith(".pdf") ? (
+      <div className="flex-1 flex flex-col lg:flex-row lg:overflow-hidden">
+        {/* Original document (PDF / image preview, else extracted text) */}
+        <div className="w-full lg:w-1/2 h-[60vh] lg:h-auto bg-slate-50 border-b lg:border-b-0 lg:border-e border-border flex flex-col">
+          {previewUrl && isPdf ? (
             <iframe
-              src={document.s3_url}
+              key={`${previewUrl}#${requestedPage ?? ""}`}
+              src={requestedPage ? `${previewUrl}#page=${requestedPage}` : previewUrl}
               title={document.filename}
               className="w-full h-full border-0"
             />
+          ) : previewUrl && isImage ? (
+            <div className="flex-1 overflow-auto p-4 flex items-start justify-center">
+              <img src={previewUrl} alt={document.filename} className="max-w-full h-auto shadow-sm border border-slate-200 rounded" />
+            </div>
+          ) : (isPdf || isImage) && !previewError ? (
+            <div className="flex-1 flex items-center justify-center" role="status">
+              <Loader2 className="h-6 w-6 animate-spin text-slate-500" aria-label={t("common.loading")} />
+            </div>
           ) : (
-            <div className="p-8 overflow-y-auto">
-              <div className="bg-white shadow-sm max-w-2xl mx-auto p-8 text-slate-800 text-sm leading-relaxed border border-slate-200 rounded-lg relative">
+            <div className="p-4 sm:p-8 overflow-y-auto">
+              {previewError && (
+                <p className="max-w-2xl mx-auto mb-3 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                  {t("documentViewer.previewUnavailable")}
+                </p>
+              )}
+              <div className="bg-white shadow-sm max-w-2xl mx-auto p-4 sm:p-8 text-slate-800 text-sm leading-relaxed border border-slate-200 rounded-lg relative">
                 {!isAIReady && !summaryLoading && normalizedStatus !== "failed" && (
-                  <div className="absolute top-4 end-4 flex items-center gap-2 px-2 py-1 bg-blue-50 text-blue-600 rounded-md text-[10px] font-bold border border-blue-100 animate-pulse">
-                    <Sparkles className="h-3 w-3" />
+                  <div className="absolute top-4 end-4 flex items-center gap-2 px-2 py-1 bg-blue-50 text-blue-700 rounded-md text-xs font-bold border border-blue-100 animate-pulse">
+                    <Sparkles className="h-3 w-3" aria-hidden="true" />
                     {t("documentViewer.aiAnalysisInProgress")}
                   </div>
                 )}
-                <p
-                  className={`whitespace-pre-wrap font-sans ${isRTL ? "font-[var(--font-hebrew)]" : ""}`}
-                  dir={isRTL ? "rtl" : "ltr"}
-                  lang={i18n.language}
-                  style={{
-                    fontFamily: isRTL
-                      ? "var(--font-hebrew)"
-                      : "var(--font-english)",
-                  }}
-                >
+                <p className="whitespace-pre-wrap font-sans" dir="auto">
                   {hasOcrText
                     ? normalizeContent(ocrText)
                     : t("documentViewer.openOcrTab")}
@@ -602,13 +708,16 @@ export function DocumentViewer() {
         </div>
 
         {/* Right Pane: Intelligence */}
-        <div className="w-1/2 bg-card flex flex-col">
-          <div className="flex border-b border-border">
+        <div className="w-full lg:w-1/2 bg-card flex flex-col min-h-[60vh] lg:min-h-0">
+          <div className="flex border-b border-border overflow-x-auto" role="tablist">
             {["summary", "entities", "ask", "ocr"].map((tab) => (
               <button
                 key={tab}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === tab}
                 onClick={() => handleTabChange(tab)}
-                className={`flex-1 py-3 text-sm font-medium border-b-2 transition-colors uppercase tracking-wider ${activeTab === tab ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-slate-800"}`}
+                className={`flex-1 py-3 px-2 text-sm font-medium border-b-2 transition-colors uppercase tracking-wider whitespace-nowrap ${activeTab === tab ? "border-primary text-primary" : "border-transparent text-slate-600 hover:text-slate-800"}`}
               >
                 {t(getTabLabelKey(tab))}
               </button>
@@ -646,51 +755,40 @@ export function DocumentViewer() {
                     )}
                     {summary?.content && (
                       <div className="bg-blue-50/50 border border-blue-100 rounded-xl p-4">
-                        <div className="flex items-start space-x-3">
+                        <div className="flex items-start gap-3">
                           <Bot className="h-5 w-5 text-blue-600 mt-0.5 shrink-0" />
                           <div className="flex-1">
                             <h3 className="font-bold text-blue-900 text-sm mb-2">
                               {t("documentViewer.aiSummary")}
                             </h3>
-                            <pre
-                              className={`text-sm text-blue-800 leading-relaxed whitespace-pre-wrap font-sans ${isRTL ? "font-[var(--font-hebrew)]" : ""}`}
-                              dir={isRTL ? "rtl" : "ltr"}
-                              lang={i18n.language}
-                              style={{
-                                fontFamily: isRTL
-                                  ? "var(--font-hebrew)"
-                                  : "var(--font-english)",
-                              }}
-                            >
-                              {summary.content}
-                            </pre>
+                            <div className="text-sm text-blue-900 leading-relaxed font-sans" dir="auto">
+                              <FormattedAnswer text={summary.content} />
+                            </div>
                           </div>
                         </div>
                       </div>
                     )}
-                    {summary?.key_dates?.length > 0 && (
+                    {importantDates.length > 0 && (
                       <div>
                         <h3 className="font-bold text-slate-800 mb-3 text-sm uppercase tracking-wider">
                           {t("documentViewer.importantDates")}
                         </h3>
                         <div className="space-y-2">
-                          {summary.key_dates.map(
-                            (d: any, i: number) => (
-                              <div
-                                key={i}
-                                className="p-3 bg-slate-50 rounded-lg border border-slate-200 text-sm"
-                              >
-                                <div className="font-semibold text-slate-800">
-                                  {d.date || t("documentViewer.unknownDate")}
-                                </div>
-                                {d.description && (
-                                  <div className="text-xs text-slate-500 mt-1">
-                                    {d.description}
-                                  </div>
-                                )}
+                          {importantDates.map((d, i) => (
+                            <div
+                              key={`${d.date}-${i}`}
+                              className="p-3 bg-slate-50 rounded-lg border border-slate-200 text-sm"
+                            >
+                              <div className="font-semibold text-slate-800">
+                                {formatDateIL(d.date, i18n.language)}
                               </div>
-                            ),
-                          )}
+                              {d.description && (
+                                <div className="text-xs text-slate-500 mt-1" dir="auto">
+                                  {d.description}
+                                </div>
+                              )}
+                            </div>
+                          ))}
                         </div>
                       </div>
                     )}
@@ -705,7 +803,7 @@ export function DocumentViewer() {
                               key={i}
                               className="inline-flex items-center px-2 py-1 rounded-md text-xs font-medium bg-secondary-50 text-secondary-700 border border-secondary-200"
                             >
-                              <TagIcon className="h-3 w-3 mr-1 opacity-60" />
+                              <TagIcon className="h-3 w-3 me-1 opacity-60" aria-hidden="true" />
                               {typeof tag === "string" ? tag : tag.name}
                             </span>
                           ))}
@@ -776,17 +874,17 @@ export function DocumentViewer() {
                                     {ent.role}
                                   </p>
                                   {ent.id_number && (
-                                    <p className="text-[11px] text-slate-500">
+                                    <p className="text-xs text-slate-500">
                                       {t("documentViewer.entityId")}: {ent.id_number}
                                     </p>
                                   )}
                                   {ent.firm && (
-                                    <p className="text-[11px] text-slate-500">
+                                    <p className="text-xs text-slate-500">
                                       {t("documentViewer.entityFirm")}: {ent.firm}
                                     </p>
                                   )}
                                   {ent.bar_number && (
-                                    <p className="text-[11px] text-slate-500">
+                                    <p className="text-xs text-slate-500">
                                       {t("documentViewer.entityBar")}: {ent.bar_number}
                                     </p>
                                   )}
@@ -797,29 +895,27 @@ export function DocumentViewer() {
                         </div>
                       </div>
                     )}
-                    {metadata?.dates?.length > 0 && (
+                    {metadataDates.length > 0 && (
                       <div>
                         <h3 className="font-bold text-slate-800 mb-3 text-sm uppercase tracking-wider">
                           {t("documentViewer.dates")}
                         </h3>
                         <div className="space-y-2">
-                          {metadata.dates.map(
-                            (d: any, i: number) => (
-                              <div
-                                key={i}
-                                className="p-3 bg-slate-50 rounded-lg border border-slate-200 text-sm"
-                              >
-                                <div className="font-semibold text-slate-800">
-                                  {d.date || t("documentViewer.unknownDate")}
-                                </div>
-                                {d.description && (
-                                  <div className="text-xs text-slate-500 mt-1">
-                                    {d.description}
-                                  </div>
-                                )}
+                          {metadataDates.map((d, i) => (
+                            <div
+                              key={`${d.date}-${i}`}
+                              className="p-3 bg-slate-50 rounded-lg border border-slate-200 text-sm"
+                            >
+                              <div className="font-semibold text-slate-800">
+                                {formatDateIL(d.date, i18n.language)}
                               </div>
-                            ),
-                          )}
+                              {d.description && (
+                                <div className="text-xs text-slate-500 mt-1" dir="auto">
+                                  {d.description}
+                                </div>
+                              )}
+                            </div>
+                          ))}
                         </div>
                       </div>
                     )}
@@ -857,9 +953,8 @@ export function DocumentViewer() {
 
             {activeTab === "ocr" && (
               <div
-                dir={isRTL ? "rtl" : "ltr"}
-                lang={i18n.language}
-                className="prose prose-sm max-w-none text-slate-600 bg-slate-50 p-4 rounded-lg border border-slate-100 text-xs whitespace-pre-wrap font-sans"
+                dir="auto"
+                className="prose prose-sm max-w-none text-slate-700 bg-slate-50 p-4 rounded-lg border border-slate-100 text-xs whitespace-pre-wrap font-sans"
               >
                 {ocrLoading ? (
                   <div className="flex items-center gap-2 text-slate-500">
@@ -879,22 +974,34 @@ export function DocumentViewer() {
 
       {/* Delete Modal */}
       {showDeleteConfirm && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-xl shadow-2xl p-6 max-w-md w-full mx-4">
-            <div className="flex items-start space-x-4">
+        <div
+          className="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
+          onClick={() => setShowDeleteConfirm(false)}
+        >
+          <div
+            ref={deleteDialogRef}
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="delete-document-title"
+            tabIndex={-1}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-xl shadow-2xl p-6 max-w-md w-full mx-4 focus:outline-none"
+          >
+            <div className="flex items-start gap-4">
               <div className="p-3 bg-red-100 rounded-full">
-                <Trash2 className="h-6 w-6 text-red-600" />
+                <Trash2 className="h-6 w-6 text-red-600" aria-hidden="true" />
               </div>
               <div className="flex-1">
-                <h3 className="text-lg font-bold text-slate-900 mb-2">
+                <h2 id="delete-document-title" className="text-lg font-bold text-slate-900 mb-2">
                   {t("documentViewer.deleteDocument")}
-                </h3>
+                </h2>
                 <p className="text-sm text-slate-600 mb-4">
                   {t("documentViewer.deleteConfirmation")}{" "}
                   <span className="font-semibold">{document?.filename}</span>?
                 </p>
-                <div className="flex space-x-3">
+                <div className="flex gap-3">
                   <button
+                    type="button"
                     onClick={() => setShowDeleteConfirm(false)}
                     className="flex-1 px-4 py-2 bg-slate-100 rounded-lg font-medium transition-colors"
                   >

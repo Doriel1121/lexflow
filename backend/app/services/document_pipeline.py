@@ -4,15 +4,16 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-import traceback as tb
+import uuid
+from datetime import datetime
 from typing import Callable, Optional
 
-import dateparser
+from app.services.israeli_entities import parse_legal_date
 from sqlalchemy import delete, select, update
 
 from app.core.config import settings
 from app.crud.document import document_crud
-from app.db.models.deadline import Deadline, DeadlineType
+from app.db.models.deadline import Deadline, DeadlineSource, DeadlineStatus, DeadlineType
 from app.db.models.document import Document, DocumentChunk, DocumentProcessingStatus
 from app.db.models.document_metadata import DocumentMetadata
 from app.db.models.summary import Summary
@@ -25,7 +26,7 @@ from app.services.document_intelligence import document_intelligence_service
 from app.services.document_notifications import create_org_notification, emit_document_status_update
 from app.services.processing_telemetry import track_stage, record_processing_error, emit_stage
 from app.services.llm import llm_service
-from app.services.ocr import ocr_service
+from app.services.ocr import OCRError, ocr_service
 from app.services.text_normalization import text_normalization_service
 from app.services.metadata_extraction import metadata_extraction_service
 
@@ -38,6 +39,110 @@ def _set_ai_health(doc: Document, **fields) -> None:
     doc.ai_health = health
 
 
+MAX_PROCESSING_ATTEMPTS = 3
+
+
+async def _mark_failed(session_factory, document_id: int, reason: str, stage: str) -> None:
+    async with session_factory() as db:
+        doc = await document_crud.get(db, document_id)
+        if doc:
+            doc.processing_status = DocumentProcessingStatus.FAILED
+            doc.processing_stage = stage
+            doc.failure_reason = reason[:500]
+            doc.last_heartbeat_at = datetime.utcnow()
+            await db.commit()
+            await emit_document_status_update(
+                db, organization_id=doc.organization_id, document_id=document_id,
+                stage=stage, progress=float(doc.processing_progress or 0.0), status="failed",
+            )
+
+
+async def _replace_suggested_deadlines(db, document_id: int, source: str) -> None:
+    """Re-runs replace earlier machine suggestions instead of duplicating them.
+    Confirmed/dismissed deadlines are human decisions and are never touched."""
+    await db.execute(
+        delete(Deadline).where(
+            Deadline.document_id == document_id,
+            Deadline.source == source,
+            Deadline.status == DeadlineStatus.SUGGESTED.value,
+        )
+    )
+
+
+def _deadline_day(when):
+    """Deadlines are deduplicated per calendar day: the rule-based NER pass and the AI
+    pass often label the same date differently ("response" vs "filing"), and two
+    suggestions for one date is noise, not information."""
+    return when.date() if hasattr(when, "date") else when
+
+
+_AI_DEADLINE_TYPES = {
+    "hearing": DeadlineType.HEARING,
+    "filing": DeadlineType.FILING,
+    "response": DeadlineType.RESPONSE,
+    "appeal": DeadlineType.APPEAL,
+    "statute_of_limitations": DeadlineType.STATUTE_OF_LIMITATIONS,
+}
+
+
+async def _merge_ai_deadlines(
+    db, *, document_id: int, case_id: Optional[int], organization_id: int, key_dates: list
+) -> int:
+    """Fold the AI's dated deadlines into the document's deadlines, one per day.
+
+    * a day a person already confirmed or dismissed is left alone;
+    * a day the NER pass already suggested is upgraded in place (the AI usually has the
+      better type and description) instead of getting a second row;
+    * otherwise a new AI suggestion is added.
+    Returns the number of new rows."""
+    await _replace_suggested_deadlines(db, document_id, DeadlineSource.AI.value)
+    rows = (await db.execute(select(Deadline).where(Deadline.document_id == document_id))).scalars().all()
+    by_day: dict = {}
+    for row in rows:
+        day = _deadline_day(row.deadline_date)
+        # Prefer the human-decided row when a day already has several.
+        if day not in by_day or row.status != DeadlineStatus.SUGGESTED.value:
+            by_day[day] = row
+
+    added = 0
+    for item in key_dates or []:
+        if not isinstance(item, dict):
+            continue
+        raw_type = item.get("type")
+        if not (item.get("is_critical_deadline") or raw_type in _AI_DEADLINE_TYPES):
+            continue
+        parsed = parse_legal_date(item.get("date"))
+        if not parsed:
+            continue
+        dtype = _AI_DEADLINE_TYPES.get(raw_type, DeadlineType.OTHER)
+        description = (item.get("description") or "").strip() or "Legal Deadline"
+        existing = by_day.get(_deadline_day(parsed))
+        if existing is not None:
+            if existing.status != DeadlineStatus.SUGGESTED.value or existing.source == DeadlineSource.AI.value:
+                continue
+            if dtype != DeadlineType.OTHER:
+                existing.deadline_type = dtype
+            existing.description = description
+            existing.source = DeadlineSource.AI.value
+            existing.confidence_score = max(float(existing.confidence_score or 0.0), 0.8)
+            continue
+        row = Deadline(
+            document_id=document_id,
+            case_id=case_id,
+            organization_id=organization_id,
+            deadline_date=parsed,
+            deadline_type=dtype,
+            description=description,
+            confidence_score=0.8,
+            status=DeadlineStatus.SUGGESTED.value,
+            source=DeadlineSource.AI.value,
+        )
+        db.add(row)
+        by_day[_deadline_day(parsed)] = row
+        added += 1
+    return added
+
+
 async def run_document_pipeline(
     document_id: int,
     file_path: str,
@@ -47,8 +152,10 @@ async def run_document_pipeline(
     session_factory,
     allow_embed_fanout: bool = True,
     queue_embed_batch: Optional[Callable[[int, list[int]], None]] = None,
+    run_id: Optional[str] = None,
 ) -> None:
     start_time = time.time()
+    run_id = run_id or uuid.uuid4().hex
 
     async def _abort_if_timed_out(stage: str) -> bool:
         max_seconds = settings.DOCUMENT_MAX_PROCESSING_SECONDS or 0
@@ -60,56 +167,82 @@ async def run_document_pipeline(
             doc = await document_crud.get(db, document_id)
             if doc:
                 doc.processing_status = DocumentProcessingStatus.COMPLETED
-                doc.processing_stage = "completed_without_ai"
+                doc.processing_stage = "completed_partial"
                 doc.processing_progress = 100.0
-                doc.classification = "Text Extracted (AI Pending)"
+                doc.failure_reason = f"processing_time_limit:{stage}"
+                if not doc.classification or doc.classification == "Pending Analysis":
+                    doc.classification = "Text Extracted (AI Pending)"
                 _set_ai_health(doc, analysis="skipped", embedding="skipped")
                 await db.commit()
-        logger.warning("[Doc %d] Processing timed out at stage=%s. Marked completed_without_ai.", document_id, stage)
+        logger.warning("[Doc %d] Processing time limit reached at stage=%s. Marked completed_partial.", document_id, stage)
         return True
 
-    # ── STEP 1: Update status to PROCESSING ─────────────────────────
+    # ── STEP 1: Claim the document for this run ─────────────────────
     async with session_factory() as db:
         doc = await document_crud.get(db, document_id)
         if not doc:
             logger.error(f"[Doc {document_id}] NOT FOUND — aborting.")
             return
+        if doc.processing_run_id and doc.processing_run_id != run_id:
+            logger.info("[Doc %s] Stale run %s (current %s) — skipping.", document_id, run_id[:8], doc.processing_run_id[:8])
+            return
+        if doc.processing_status == DocumentProcessingStatus.COMPLETED and doc.processing_run_id == run_id:
+            logger.info("[Doc %s] Run already completed (redelivery) — skipping.", document_id)
+            return
+        if (doc.processing_attempts or 0) >= MAX_PROCESSING_ATTEMPTS:
+            doc.processing_status = DocumentProcessingStatus.FAILED
+            doc.processing_stage = "failed"
+            doc.failure_reason = "processing_failed_after_retries"
+            await db.commit()
+            logger.error("[Doc %s] Giving up after %s attempts.", document_id, doc.processing_attempts)
+            return
 
+        organization_id = doc.organization_id if doc.organization_id is not None else organization_id
+        doc.processing_run_id = run_id
+        doc.processing_attempts = (doc.processing_attempts or 0) + 1
         doc.processing_status = DocumentProcessingStatus.PROCESSING
         doc.processing_stage = "processing_ocr"
         doc.processing_progress = 2.0
+        doc.failure_reason = None
+        doc.last_heartbeat_at = datetime.utcnow()
         await db.commit()
-        logger.info(f"[Doc {document_id}] Status set to PROCESSING.")
+        logger.info(f"[Doc {document_id}] Status set to PROCESSING (attempt {doc.processing_attempts}).")
         await emit_document_status_update(db, organization_id=organization_id, document_id=document_id, stage="processing_ocr", progress=2.0, status="processing")
+
+    async def _ocr_heartbeat(page: int, total: int) -> None:
+        if page != total and page % 5:
+            return
+        progress = 2.0 + 6.0 * (page / max(1, total))
+        async with session_factory() as hb_db:
+            await hb_db.execute(
+                update(Document)
+                .where(Document.id == document_id, Document.processing_run_id == run_id)
+                .values(last_heartbeat_at=datetime.utcnow(), processing_progress=progress, processing_stage="processing_ocr")
+            )
+            await hb_db.commit()
 
     # ── STEP 2: OCR ─────────────────────────────────────────────────
     try:
         async with track_stage(document_id, organization_id, "ocr"):
             logger.info(f"[Doc {document_id}] Running OCR on {file_path}...")
-            ocr_result = await ocr_service.extract_text_from_file(file_path)
+            ocr_result = await ocr_service.extract_text_from_file(file_path, on_progress=_ocr_heartbeat)
             extracted_text = ocr_result.get("text", "") or ""
             normalized_text = text_normalization_service.normalize(
                 extracted_text, language=ocr_result.get("language", "en")
             )
+    except OCRError as e:
+        logger.warning("[Doc %s] Text extraction failed: %s", document_id, e.reason)
+        await _mark_failed(session_factory, document_id, e.reason, "ocr_failed")
+        return
     except Exception as e:
-        logger.error(f"[Doc {document_id}] OCR FAILED: {e}")
+        logger.error("[Doc %s] OCR crashed: %s", document_id, type(e).__name__)
         async with session_factory() as db:
-            doc = await document_crud.get(db, document_id)
-            if doc:
-                doc.processing_status = DocumentProcessingStatus.FAILED
-                doc.processing_stage = "ocr_failed"
-                await db.commit()
             try:
-                await record_processing_error(
-                    db,
-                    document_id=document_id,
-                    organization_id=organization_id,
-                    stage="ocr_failed",
-                    error=e,
-                )
+                await record_processing_error(db, document_id=document_id, organization_id=organization_id, stage="ocr_failed", error=e)
             except Exception:
                 pass
-        return
+        # Transient/unknown errors propagate so the task retries (bounded by attempts).
+        raise
 
     async with session_factory() as db:
         doc = await document_crud.get(db, document_id)
@@ -119,6 +252,9 @@ async def run_document_pipeline(
             doc.page_count = ocr_result.get("page_count", 0)
             doc.processing_stage = "ocr_completed"
             doc.processing_progress = 8.0
+            doc.last_heartbeat_at = datetime.utcnow()
+            if ocr_result.get("failed_pages"):
+                _set_ai_health(doc, ocr_failed_pages=int(ocr_result["failed_pages"]))
             await db.commit()
             logger.info(f"[Doc {document_id}] OCR done: {len(extracted_text)} chars, {doc.page_count} pages.")
 
@@ -154,17 +290,24 @@ async def run_document_pipeline(
         async with session_factory() as db:
             doc = await document_crud.get(db, document_id)
             if doc:
+                await _replace_suggested_deadlines(db, document_id, DeadlineSource.NER.value)
+                seen_days = set()
                 for d_info in extracted_deadlines:
-                    new_deadline = Deadline(
+                    day = _deadline_day(d_info["date"])
+                    if day in seen_days:
+                        continue
+                    seen_days.add(day)
+                    db.add(Deadline(
                         document_id=document_id,
                         case_id=doc.case_id,
                         organization_id=doc.organization_id,
                         deadline_date=d_info["date"],
                         deadline_type=d_info["type"],
                         description=d_info["description"],
-                        confidence_score=d_info["confidence"]
-                    )
-                    db.add(new_deadline)
+                        confidence_score=d_info["confidence"],
+                        status=DeadlineStatus.SUGGESTED.value,
+                        source=DeadlineSource.NER.value,
+                    ))
                 await db.commit()
                 if extracted_deadlines:
                     logger.info(f"[Doc {document_id}] Initialized {len(extracted_deadlines)} deadlines via NER.")
@@ -237,24 +380,34 @@ async def run_document_pipeline(
     logger.info(f"[Doc {document_id}] Created {total_chunks} chunks.")
 
     chunk_ids = []
+    chunk_id_by_index: dict[int, int] = {}
     async with session_factory() as db:
         doc = await document_crud.get(db, document_id)
         if doc:
             doc.total_chunks = total_chunks
             doc.processed_chunks = 0
+            doc.embedding_failed_count = 0
             doc.processing_stage = "chunking_completed"
             doc.processing_progress = 12.0
+            doc.last_heartbeat_at = datetime.utcnow()
 
-        for chunk_dict in chunks_data:
-            db_chunk = DocumentChunk(
+        # Idempotent: a re-run replaces this document's chunks (and their vectors).
+        await db.execute(delete(DocumentChunk).where(DocumentChunk.document_id == document_id))
+        new_chunks = [
+            DocumentChunk(
                 document_id=document_id,
+                organization_id=organization_id,
                 chunk_index=chunk_dict["index"],
                 text_content=chunk_dict["text"],
                 page_number=chunk_dict.get("page_number"),
             )
-            db.add(db_chunk)
-            await db.flush()
+            for chunk_dict in chunks_data
+        ]
+        db.add_all(new_chunks)
+        await db.flush()
+        for db_chunk in new_chunks:
             chunk_ids.append(db_chunk.id)
+            chunk_id_by_index[db_chunk.chunk_index] = db_chunk.id
 
         await db.commit()
         await emit_document_status_update(db, organization_id=organization_id, document_id=document_id, stage="chunking_completed", progress=12.0, status="processing")
@@ -267,7 +420,6 @@ async def run_document_pipeline(
         f"[Doc {document_id}] Running AI analysis (mode={'chunked' if use_chunked else 'full'})..."
     )
     async with session_factory() as db:
-        from app.db.models.organization import Organization
         res = await db.execute(select(Organization).filter(Organization.id == organization_id))
         org = res.scalars().first()
         battery_save = org.ai_battery_save_mode if org else False
@@ -279,6 +431,7 @@ async def run_document_pipeline(
         if doc:
             doc.processing_stage = "ai_analysis"
             doc.processing_progress = 35.0
+            doc.last_heartbeat_at = datetime.utcnow()
             await db.commit()
             await emit_document_status_update(db, organization_id=organization_id, document_id=document_id, stage="ai_analysis", progress=35.0, status="processing")
 
@@ -294,6 +447,8 @@ async def run_document_pipeline(
             )
 
         ai_analysis = {}
+        analysis_failed = False
+        policy_blocked = False
         try:
             async with track_stage(
                 document_id,
@@ -312,13 +467,25 @@ async def run_document_pipeline(
                 )
             logger.info(f"[Doc {document_id}] AI analysis returned successfully.")
 
+            if isinstance(ai_analysis, dict) and ai_analysis.pop("_policy_blocked", False):
+                policy_blocked = True
+            if isinstance(ai_analysis, dict) and ai_analysis.pop("_fallback", False):
+                analysis_failed = True
+            if isinstance(ai_analysis, dict) and not analysis_failed:
+                from app.services.analysis_merge import ground_dates_in_text, sanitize_analysis
+
+                # Single-pass results get the same placeholder/noise cleanup as merged ones,
+                # and every date must be one the document actually states.
+                ai_analysis = ground_dates_in_text(sanitize_analysis(ai_analysis), normalized_text)
             chunk_partials = ai_analysis.pop("_chunk_partials", None) or []
             if chunk_partials and chunk_ids:
-                for chunk_id, partial in zip(chunk_ids, chunk_partials):
-                    res = await db.execute(
-                        select(DocumentChunk).filter(DocumentChunk.id == chunk_id)
-                    )
-                    db_chunk = res.scalars().first()
+                res = await db.execute(select(DocumentChunk).where(DocumentChunk.document_id == document_id))
+                chunks_by_id = {c.id: c for c in res.scalars().all()}
+                for position, partial in enumerate(chunk_partials):
+                    if not isinstance(partial, dict) or not partial:
+                        continue
+                    idx = partial.get("_chunk_index", position)
+                    db_chunk = chunks_by_id.get(chunk_id_by_index.get(idx))
                     if db_chunk:
                         store = dict(partial)
                         store.pop("_chunk_index", None)
@@ -328,7 +495,11 @@ async def run_document_pipeline(
                     f"[Doc {document_id}] Stored chunk_analysis on {len(chunk_partials)} chunks."
                 )
         except Exception as e:
-            logger.warning(f"[Doc {document_id}] AI analysis failed: {e}")
+            from app.services.ai_policy import AIPolicyBlocked
+
+            analysis_failed = True
+            policy_blocked = isinstance(e, AIPolicyBlocked)
+            logger.warning("[Doc %s] AI analysis failed: %s", document_id, type(e).__name__)
             try:
                 async with session_factory() as error_db:
                     await record_processing_error(
@@ -348,7 +519,6 @@ async def run_document_pipeline(
 
         # Merge regex metadata fallbacks
         try:
-            from app.services.metadata_extraction import metadata_extraction_service
 
             regex_meta = await metadata_extraction_service.extract_metadata(
                 normalized_text, ocr_result.get("language", "en")
@@ -385,11 +555,16 @@ async def run_document_pipeline(
             if doc:
                 doc.classification = classification_from_analysis(ai_analysis)
                 mode = ai_analysis.get("analysis_mode") or ("chunked" if use_chunked else "full")
+                chunks_analyzed = ai_analysis.get("chunks_analyzed")
+                truncated = bool(use_chunked and isinstance(chunks_analyzed, int) and chunks_analyzed < total_chunks)
+                if policy_blocked:
+                    doc.failure_reason = "ai_disabled_by_policy"
                 _set_ai_health(
                     doc,
-                    analysis="ok" if ai_analysis else "partial",
+                    analysis="failed" if analysis_failed else ("partial" if truncated else "ok"),
                     analysis_mode=mode,
-                    chunks_analyzed=ai_analysis.get("chunks_analyzed"),
+                    chunks_analyzed=chunks_analyzed,
+                    chunks_total=total_chunks,
                 )
                 await db.commit()
 
@@ -426,8 +601,6 @@ async def run_document_pipeline(
             pass
 
         # Store summary and metadata in one pass
-        from app.db.models.summary import Summary
-        from app.db.models.document_metadata import DocumentMetadata
 
         def _dedup_local(seq):
             seen, out = set(), []
@@ -583,37 +756,13 @@ async def run_document_pipeline(
         # AI-augmented deadlines from key_dates
         logger.info(f"[Doc {document_id}] Saving AI-augmented deadlines...")
         try:
-            type_map = {
-                "hearing": DeadlineType.HEARING,
-                "filing": DeadlineType.FILING,
-                "response": DeadlineType.RESPONSE,
-                "appeal": DeadlineType.APPEAL,
-                "statute_of_limitations": DeadlineType.STATUTE_OF_LIMITATIONS,
-            }
-
-            added_count = 0
-            for d in ai_analysis.get("key_dates", []) or []:
-                if isinstance(d, dict) and (
-                    d.get("is_critical_deadline") or d.get("type") in type_map
-                ):
-                    try:
-                        parsed_date = dateparser.parse(d.get("date"))
-                        if parsed_date:
-                            new_deadline = Deadline(
-                                document_id=document_id,
-                                case_id=doc.case_id if doc else None,
-                                organization_id=organization_id,
-                                deadline_date=parsed_date,
-                                deadline_type=type_map.get(
-                                    d.get("type", "other"), DeadlineType.OTHER
-                                ),
-                                description=d.get("description", "Legal Deadline"),
-                                confidence_score=0.95,
-                            )
-                            db.add(new_deadline)
-                            added_count += 1
-                    except Exception:
-                        continue
+            added_count = await _merge_ai_deadlines(
+                db,
+                document_id=document_id,
+                case_id=doc.case_id if doc else None,
+                organization_id=organization_id,
+                key_dates=ai_analysis.get("key_dates", []) or [],
+            )
             await db.commit()
             if added_count:
                 logger.info(
@@ -743,7 +892,10 @@ async def _embed_chunks_inline(
                         await db.commit()
                         success = True
                         break
+                    from app.services.llm import current_embedding_model
+
                     chunk.embedding = vector
+                    chunk.embedding_model = current_embedding_model()
                     if doc:
                         doc.processing_progress = 57.0 + round(
                             ((i + 1) / len(chunk_ids)) * 38.0, 1
@@ -779,13 +931,25 @@ async def _finalize_document(
         if doc:
             failed = doc.embedding_failed_count or 0
             doc.processing_status = DocumentProcessingStatus.COMPLETED
-            if failed > 0:
-                doc.processing_stage = "completed_embedding_partial"
-                _set_ai_health(doc, embedding="partial")
-            else:
-                doc.processing_stage = "completed"
-                _set_ai_health(doc, embedding="ok")
+            _set_ai_health(doc, embedding="partial" if failed > 0 else "ok")
+            health = doc.ai_health or {}
+            degraded = (
+                failed > 0
+                or health.get("analysis") in {"failed", "partial", "skipped"}
+                or bool(health.get("ocr_failed_pages"))
+            )
+            doc.processing_stage = "completed_partial" if degraded else "completed"
+            if degraded and not doc.failure_reason:
+                reasons = []
+                if health.get("analysis") in {"failed", "partial", "skipped"}:
+                    reasons.append(f"analysis_{health.get('analysis')}")
+                if failed > 0:
+                    reasons.append(f"embeddings_missing:{failed}")
+                if health.get("ocr_failed_pages"):
+                    reasons.append(f"ocr_failed_pages:{health.get('ocr_failed_pages')}")
+                doc.failure_reason = ",".join(reasons)
             doc.processing_progress = 100.0
+            doc.last_heartbeat_at = datetime.utcnow()
             await db.commit()
             logger.info(f"[Doc {document_id}] ✅ FULLY COMPLETED (stage={doc.processing_stage}).")
 

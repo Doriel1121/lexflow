@@ -7,9 +7,9 @@ All queries are scoped to a single organization_id. No cross-org data leakage.
 
 import logging
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
-from sqlalchemy import select, func, and_, case as sql_case
+from sqlalchemy import select, func, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.user import User, UserRole

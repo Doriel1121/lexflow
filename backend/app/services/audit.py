@@ -1,12 +1,14 @@
 import hashlib
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, text
 from app.db.models.audit_log import AuditLog
 from typing import Optional, Any, Dict
 import logging
 from datetime import datetime
 
 logger = logging.getLogger(__name__)
+
+AUDIT_LOCK_NAMESPACE = 74110  # arbitrary int4 namespace for pg_advisory_xact_lock
 
 def compute_audit_hash(
     organization_id: Any,
@@ -54,7 +56,20 @@ async def log_audit(
     """
     previous_hash = "GENESIS"
     if organization_id is not None:
-        stmt = select(AuditLog).where(AuditLog.organization_id == organization_id).order_by(AuditLog.timestamp.desc()).limit(1)
+        # Serialize chain appends per organization: without this, concurrent writers read
+        # the same "last hash" and fork the chain. Released automatically at commit.
+        bind = db.get_bind()
+        if getattr(getattr(bind, "dialect", None), "name", "") == "postgresql":
+            await db.execute(
+                text("SELECT pg_advisory_xact_lock(:ns, :org)"),
+                {"ns": AUDIT_LOCK_NAMESPACE, "org": int(organization_id)},
+            )
+        stmt = (
+            select(AuditLog)
+            .where(AuditLog.organization_id == organization_id)
+            .order_by(AuditLog.timestamp.desc(), AuditLog.id.desc())
+            .limit(1)
+        )
         result = await db.execute(stmt)
         last_log = result.scalars().first()
         if last_log and last_log.hash:
@@ -102,7 +117,7 @@ async def verify_audit_chain(db: AsyncSession, organization_id: int) -> bool:
     Verifies the cryptographic integrity of the audit log chain for an organization.
     """
     try:
-        stmt = select(AuditLog).where(AuditLog.organization_id == organization_id).order_by(AuditLog.timestamp.asc())
+        stmt = select(AuditLog).where(AuditLog.organization_id == organization_id).order_by(AuditLog.timestamp.asc(), AuditLog.id.asc())
         result = await db.execute(stmt)
         logs = result.scalars().all()
         

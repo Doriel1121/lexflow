@@ -25,8 +25,13 @@ def start_workflow_task(self, workflow_id: int, organization_id: int):
             await workflow_engine.start_workflow(db, workflow_id, organization_id)
             await workflow_engine.advance_workflow(db, workflow_id, organization_id)
 
+    from app.services.workflow_engine import WorkflowWaiting
+
     try:
         run_async(_run())
+    except WorkflowWaiting as exc:
+        # The court document is still being processed: check again in 20 s (up to ~30 min).
+        raise self.retry(exc=exc, countdown=20, max_retries=90)
     except Exception as exc:
         logger.error("Workflow %s start task failed: %s", workflow_id, exc, exc_info=True)
         raise

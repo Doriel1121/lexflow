@@ -1,16 +1,14 @@
 """
 Integration-style tests for Smart Collections CRUD + API logic.
 
-These tests use an in-memory SQLite database so they are fully self-contained —
-no running Postgres required. They test the CRUD and service layer directly,
-covering the same scenarios as the HTTP integration tests would.
+They run against the Postgres test database (TEST_DATABASE_URL) and exercise the
+CRUD and service layer directly.
 """
 from __future__ import annotations
 
 import pytest
-from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.base import Base
 from app.db.models.document import Document as DBDocument, document_tag_association
 from app.db.models.tag import Tag as DBTag
 from app.db.models.user import User as DBUser, UserRole
@@ -19,30 +17,10 @@ from app.core.security import get_password_hash
 from app.crud.tag import crud_tag
 from app.schemas.tag import TagCreate
 
-# ---------------------------------------------------------------------------
-# In-process SQLite engine (no external DB needed)
-# ---------------------------------------------------------------------------
-
-SQLITE_URL = "sqlite+aiosqlite:///:memory:"
-
-_engine = create_async_engine(SQLITE_URL, echo=False)
-_Session = async_sessionmaker(bind=_engine, class_=AsyncSession, expire_on_commit=False)
-
-
-@pytest.fixture(autouse=True)
-async def setup_db():
-    """Create all tables before each test and drop them after."""
-    async with _engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    yield
-    async with _engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-
-
 @pytest.fixture
-async def db():
-    async with _Session() as session:
-        yield session
+async def db(db_session):
+    """Postgres test session (the schema uses JSONB/pgvector, which SQLite cannot run)."""
+    yield db_session
 
 
 # ---------------------------------------------------------------------------
@@ -93,8 +71,9 @@ async def _make_doc(db: AsyncSession, user_id: int, org_id: int, filename: str =
 # ---------------------------------------------------------------------------
 
 async def test_find_or_create_creates_tag_with_category(db: AsyncSession):
-    """find_or_create should create a tag with the given category."""
-    tag = await crud_tag.find_or_create(db, name="123456789", category="client_id")
+    """find_or_create should create an org-scoped tag with the given category."""
+    org = await _make_org(db, "TagOrg")
+    tag = await crud_tag.find_or_create(db, name="123456789", category="client_id", organization_id=org.id)
     assert tag.id is not None
     assert tag.name == "123456789"
     assert tag.category == "client_id"

@@ -1,16 +1,10 @@
 /**
  * workflows.ts
- * API service layer for the LegalOS Workflow Engine.
+ * API service layer for the LexFlow Workflow Engine.
+ * Uses the shared axios instance so requests get auth + silent token refresh.
  */
 
-import axios from "axios";
-
-const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
-
-function authHeaders() {
-  const token = localStorage.getItem("access_token");
-  return token ? { Authorization: `Bearer ${token}` } : {};
-}
+import api from "./api";
 
 // ─── Types ────────────────────────────────────────────────────────────────
 
@@ -150,69 +144,44 @@ export interface CreateWorkflowInput {
 
 export const workflowsApi = {
   async createWorkflow(input: CreateWorkflowInput): Promise<Workflow> {
-    const res = await axios.post(`${API_BASE}/api/v1/workflows`, input, {
-      headers: authHeaders(),
-    });
+    const res = await api.post(`/v1/workflows`, input);
     return res.data;
   },
 
   async getWorkflow(workflowId: number): Promise<Workflow> {
-    const res = await axios.get(`${API_BASE}/api/v1/workflows/${workflowId}`, {
-      headers: authHeaders(),
-    });
+    const res = await api.get(`/v1/workflows/${workflowId}`);
     return res.data;
   },
 
   async listCaseWorkflows(caseId: number): Promise<Workflow[]> {
-    const res = await axios.get(
-      `${API_BASE}/api/v1/cases/${caseId}/workflows`,
-      { headers: authHeaders() }
-    );
+    const res = await api.get(`/v1/cases/${caseId}/workflows`);
     return res.data;
   },
 
   async startWorkflow(workflowId: number): Promise<Workflow> {
-    const res = await axios.post(
-      `${API_BASE}/api/v1/workflows/${workflowId}/start`,
-      {},
-      { headers: authHeaders() }
-    );
+    const res = await api.post(`/v1/workflows/${workflowId}/start`, {});
     return res.data;
   },
 
   async cancelWorkflow(workflowId: number): Promise<Workflow> {
-    const res = await axios.post(
-      `${API_BASE}/api/v1/workflows/${workflowId}/cancel`,
-      {},
-      { headers: authHeaders() }
-    );
+    const res = await api.post(`/v1/workflows/${workflowId}/cancel`, {});
     return res.data;
   },
 
   async retryStep(workflowId: number, stepKey: string): Promise<Workflow> {
-    const res = await axios.post(
-      `${API_BASE}/api/v1/workflows/${workflowId}/retry-step/${encodeURIComponent(stepKey)}`,
-      {},
-      { headers: authHeaders() }
-    );
+    const res = await api.post(`/v1/workflows/${workflowId}/retry-step/${encodeURIComponent(stepKey)}`, {});
     return res.data;
   },
 
   async getEvents(workflowId: number): Promise<WorkflowEvent[]> {
-    const res = await axios.get(
-      `${API_BASE}/api/v1/workflows/${workflowId}/events`,
-      { headers: authHeaders() }
-    );
+    const res = await api.get(`/v1/workflows/${workflowId}/events`);
     return res.data;
   },
 
   // ─── Draft APIs ──────────────────────────────────────────────────────────
 
   async listDrafts(workflowId: number): Promise<LegalDraft[]> {
-    const res = await axios.get(
-      `${API_BASE}/api/v1/workflows/${workflowId}/drafts`,
-      { headers: authHeaders() }
-    );
+    const res = await api.get(`/v1/workflows/${workflowId}/drafts`);
     return res.data;
   },
 
@@ -226,20 +195,12 @@ export const workflowsApi = {
       version?: number;
     }
   ): Promise<LegalDraft> {
-    const res = await axios.patch(
-      `${API_BASE}/api/v1/drafts/${draftId}`,
-      patch,
-      { headers: authHeaders() }
-    );
+    const res = await api.patch(`/v1/drafts/${draftId}`, patch);
     return res.data;
   },
 
   async approveDraft(draftId: number): Promise<LegalDraft> {
-    const res = await axios.post(
-      `${API_BASE}/api/v1/drafts/${draftId}/approve`,
-      {},
-      { headers: authHeaders() }
-    );
+    const res = await api.post(`/v1/drafts/${draftId}/approve`, {});
     return res.data;
   },
 
@@ -247,11 +208,7 @@ export const workflowsApi = {
     draftId: number,
     instructions?: string
   ): Promise<LegalDraft> {
-    const res = await axios.post(
-      `${API_BASE}/api/v1/drafts/${draftId}/request-revision`,
-      { instructions },
-      { headers: authHeaders() }
-    );
+    const res = await api.post(`/v1/drafts/${draftId}/request-revision`, { instructions });
     return res.data;
   },
 
@@ -266,37 +223,141 @@ export const workflowsApi = {
       max_chunk_bytes?: number;
     }
   ): Promise<CourtBundleSummary> {
-    const res = await axios.post(
-      `${API_BASE}/api/v1/workflows/${workflowId}/bundle`,
-      payload,
-      { headers: authHeaders() }
-    );
+    const res = await api.post(`/v1/workflows/${workflowId}/bundle`, payload);
     return res.data;
   },
 
   async getBundle(bundleId: number): Promise<CourtBundleSummary> {
-    const res = await axios.get(`${API_BASE}/api/v1/bundles/${bundleId}`, {
-      headers: authHeaders(),
-    });
+    const res = await api.get(`/v1/bundles/${bundleId}`);
     return res.data;
   },
 
   async assembleBundle(bundleId: number): Promise<CourtBundleSummary> {
-    const res = await axios.post(
-      `${API_BASE}/api/v1/bundles/${bundleId}/assemble`,
-      {},
-      { headers: authHeaders() }
-    );
+    const res = await api.post(`/v1/bundles/${bundleId}/assemble`, {});
+    return res.data;
+  },
+
+  /** Short-lived download URL for the final bundle artifact. */
+  async getBundleDownload(
+    bundleId: number
+  ): Promise<{ download_url: string; filename: string; size_bytes?: number }> {
+    const res = await api.get(`/v1/bundles/${bundleId}/download`);
     return res.data;
   },
 
   async getBundleChunks(bundleId: number): Promise<any[]> {
-    const res = await axios.get(
-      `${API_BASE}/api/v1/bundles/${bundleId}/chunks`,
-      { headers: authHeaders() }
-    );
+    const res = await api.get(`/v1/bundles/${bundleId}/chunks`);
+    return res.data;
+  },
+
+  // ── Court Filing Copilot (נט המשפט) ──────────────────────────────────────
+  async startFromDocument(input: StartFromDocumentInput): Promise<Workflow> {
+    const res = await api.post(`/v1/workflows/from-document`, input);
+    return res.data;
+  },
+
+  async getExhibits(workflowId: number): Promise<ExhibitsView> {
+    const res = await api.get(`/v1/workflows/${workflowId}/exhibits`);
+    return res.data;
+  },
+
+  async updateExhibits(workflowId: number, exhibits: ExhibitSpec[]): Promise<ExhibitsView> {
+    const res = await api.put(`/v1/workflows/${workflowId}/exhibits`, { exhibits });
+    return res.data;
+  },
+
+  async getFilingChecklist(workflowId: number): Promise<FilingChecklist> {
+    const res = await api.get(`/v1/workflows/${workflowId}/filing-checklist`);
+    return res.data;
+  },
+
+  async markFiled(workflowId: number, input: MarkFiledInput): Promise<Workflow> {
+    const res = await api.post(`/v1/workflows/${workflowId}/mark-filed`, input);
+    return res.data;
+  },
+
+  async downloadVolume(
+    bundleId: number,
+    itemId: number,
+  ): Promise<{ download_url: string; filename: string; size_bytes?: number }> {
+    const res = await api.get(`/v1/bundles/${bundleId}/volumes/${itemId}/download`);
     return res.data;
   },
 };
+
+export type ResponseType =
+  | "statement_of_defense"
+  | "response_to_motion"
+  | "extension_request"
+  | "notice_to_court"
+  | "other";
+
+export const RESPONSE_TYPES: ResponseType[] = [
+  "notice_to_court",
+  "response_to_motion",
+  "statement_of_defense",
+  "extension_request",
+  "other",
+];
+
+export interface StartFromDocumentInput {
+  document_id: number;
+  response_type: ResponseType;
+  case_id?: number | null;
+  instructions?: string;
+}
+
+export interface ExhibitSpec {
+  document_id: number;
+  label?: string;
+}
+
+export interface ChosenExhibit extends ExhibitSpec {
+  number: number;
+  filename: string | null;
+  missing: boolean;
+}
+
+export interface ExhibitsView {
+  exhibits: ChosenExhibit[];
+  references: { number: number; description: string }[];
+  suggestions: {
+    number: number;
+    description: string;
+    document_id: number | null;
+    filename: string | null;
+    score: number;
+  }[];
+  candidates: {
+    id: number;
+    filename: string;
+    classification: string | null;
+    page_count: number | null;
+    created_at: string;
+    is_source: boolean;
+  }[];
+}
+
+export type ChecklistStatus = "ok" | "warning" | "error" | "info";
+
+export interface FilingChecklist {
+  ready: boolean;
+  items: { key: string; status: ChecklistStatus; params: Record<string, any> }[];
+  deadlines: { id: number; date: string; type: string; description: string | null; status: string }[];
+  filing: {
+    filed_at: string;
+    reference: string;
+    notes: string;
+    deadline_ids: number[];
+    document_id: number | null;
+  } | null;
+}
+
+export interface MarkFiledInput {
+  reference?: string;
+  filed_at?: string;
+  notes?: string;
+  deadline_ids: number[];
+}
 
 export default workflowsApi;

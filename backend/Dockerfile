@@ -1,89 +1,56 @@
 # ============================================================
-# LEXFLOW — Backend Dockerfile
-# ============================================================
-# Multi-stage build:
-#   Stage 1 (builder) — install Python deps in an isolated env
-#   Stage 2 (runtime) — copy only what's needed, no build tools
-#
-# Result: lean production image with system OCR libs intact.
+# LexFlow backend image (API / worker / beat / migrate)
+# Build context: ./backend   (the root Dockerfile builds the same image from the repo root)
 # ============================================================
 
 # ── Stage 1: dependency builder ──────────────────────────────
 FROM python:3.11-slim AS builder
 
 WORKDIR /build
-
-# System libs needed to compile some pip packages (psycopg2, cryptography…)
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc \
-    libpq-dev \
-    build-essential \
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libpq-dev build-essential \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy requirements first — Docker cache means this layer is only
-# rebuilt when requirements.txt actually changes.
 COPY requirements.txt .
-
 RUN pip install --upgrade pip && \
     pip install --no-cache-dir --prefix=/install -r requirements.txt
 
-
-# ── Stage 2: runtime image ───────────────────────────────────
+# ── Stage 2: runtime ─────────────────────────────────────────
 FROM python:3.11-slim AS runtime
 
-LABEL maintainer="LexFlow Team"
-LABEL description="LexFlow backend — FastAPI + Celery"
+LABEL org.opencontainers.image.title="lexflow-backend"
 
-# ── System dependencies (OCR + PDF) ─────────────────────────
-# tesseract-ocr        → pytesseract OCR engine
-# tesseract-ocr-heb    → Hebrew language pack
-# tesseract-ocr-ara    → Arabic  language pack
-# poppler-utils        → pdf2image (pdfinfo / pdftoppm)
-# libpq5               → runtime PostgreSQL client library
-# curl                 → health-check probe
-# netcat-openbsd       → check if postgres is ready
-# postgresql-client    → psql command for creating extensions
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+# OCR (Hebrew + English), PDF rendering, a Hebrew-capable font for court PDFs,
+# Postgres client libs, health probes
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    tesseract-ocr \
-    tesseract-ocr-heb \
-    tesseract-ocr-ara \
-    poppler-utils \
-    libpq5 \
-    curl \
-    netcat-openbsd \
-    postgresql-client \
-    supervisor \
+    tesseract-ocr tesseract-ocr-heb tesseract-ocr-eng \
+    fonts-dejavu-core \
+    poppler-utils libpq5 curl netcat-openbsd supervisor tzdata \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy installed Python packages from builder stage
 COPY --from=builder /install /usr/local
-
-# Download spacy English NER model
 RUN python -m spacy download en_core_web_sm
 
-# ── App setup ────────────────────────────────────────────────
+# Unprivileged runtime user
+RUN groupadd --system --gid 10001 app && useradd --system --uid 10001 --gid app --home /app app
+
 WORKDIR /app/backend
+COPY --chown=app:app . .
+COPY --chown=app:app entrypoint.sh /entrypoint.sh
+RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh \
+    && mkdir -p /app/backend/uploads /tmp/lexflow_processing \
+    && chown -R app:app /app/backend/uploads /tmp/lexflow_processing \
+    # Never ship one-off maintenance/debug scripts that mutate tenant data
+    && rm -f /app/backend/scripts/reset_db_keep_admin.py /app/backend/fix_db.py
 
-# Create temp dir for cloud file downloads during OCR processing
-RUN mkdir -p /tmp/lexflow_processing
-
-# Copy application source
-COPY . .
-
-# Copy entrypoint and supervisord config
-COPY entrypoint.sh /entrypoint.sh
-COPY supervisord.conf /app/backend/supervisord.conf
-RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh
-
-# ── Expose & health check ────────────────────────────────────
+USER app
 EXPOSE 8000
 
-# Checks the FastAPI root endpoint every 30 s.
-# Gives the app 40 s to start before the first check (--start-period).
-HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
-    CMD curl -f http://localhost:8000/ || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
+    CMD curl -fsS http://localhost:${PORT:-8000}/healthz || exit 1
 
-# ── Entrypoint — selects api/worker/all/migrate process mode ───
 ENTRYPOINT ["/entrypoint.sh"]
-
 CMD []

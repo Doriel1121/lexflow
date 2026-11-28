@@ -16,7 +16,11 @@
         "noResults": "No results found",
         "error": "An error occurred",
         "success": "Success",
-        "criticalDeadline": "Critical deadline"
+        "criticalDeadline": "Critical deadline",
+        "loadingApp": "Loading LexFlow…",
+        "refresh": "Refresh",
+        "filters": "Filters",
+        "saving": "Saving…"
     },
     "nav": {
         "dashboard": "Dashboard",
@@ -39,12 +43,18 @@
         "usersRoles": "Users & Roles",
         "aiUsage": "AI Usage",
         "orgAIUsage": "Organization AI Usage",
-        "signOut": "Sign out"
+        "signOut": "Sign out",
+        "openMenu": "Open menu",
+        "closeMenu": "Close menu",
+        "mainNavigation": "Main navigation",
+        "skipToContent": "Skip to main content"
     },
     "header": {
         "searchPlaceholder": "Search cases, documents…",
         "newCase": "New Case",
-        "orgAdmin": "Org Admin"
+        "orgAdmin": "Org Admin",
+        "systemAdmin": "System Admin",
+        "userMenu": "User menu"
     },
     "sidebar": {
         "systemAdminMode": "⚙ System Admin Mode"
@@ -191,7 +201,13 @@
         "email": "Email",
         "status": "Status",
         "active": "Active",
-        "pending": "Pending"
+        "pending": "Pending",
+        "inviteSent": "Invitation sent to {{email}}",
+        "inviteFailed": "Failed to send the invitation",
+        "inviteEmailNotSent": "The invitation for {{email}} was created, but the email could not be sent. Share the link below with them directly.",
+        "inviteLinkLabel": "Invitation link",
+        "copyLink": "Copy link",
+        "copied": "Copied"
     },
     "auditLogs": {
         "title": "Organization Audit Logs",
@@ -228,7 +244,7 @@
         "register": "Sign up",
         "registerOrganization": "Register your organization",
         "welcomeBack": "Welcome back",
-        "signInToContinue": "Sign in to continue to LegalOS",
+        "signInToContinue": "Sign in to continue to LexFlow",
         "signInToWorkspace": "Sign in to your workspace to continue.",
         "createWorkspace": "Create your workspace",
         "createWorkspaceButton": "Create Workspace",
@@ -242,10 +258,64 @@
         "workEmailPlaceholder": "jane@acmelegal.com",
         "adminAccount": "Admin Account",
         "confirmPassword": "Confirm",
-        "passwordConfirmPlaceholder": "At least 8 characters",
+        "passwordConfirmPlaceholder": "At least 10 characters",
         "passwordRepeatPlaceholder": "Repeat new password",
         "passwordsDoNotMatch": "Passwords do not match",
-        "registrationFailed": "Registration failed. Please try again."
+        "registrationFailed": "Registration failed. Please try again.",
+        "tagline": "Legal Operating System",
+        "sessionExpired": "Your session has expired. Please sign in again.",
+        "tooManyAttempts": "Too many sign-in attempts. Try again in {{seconds}} seconds.",
+        "tooManyAttemptsGeneric": "Too many sign-in attempts. Please try again later.",
+        "invalidCredentials": "Invalid email or password.",
+        "oauthFailed": "Sign-in with the external provider failed. Please try again.",
+        "invitationAccepted": "Your account was created. You can now sign in.",
+        "passwordResetDone": "Your password was reset. Sign in with your new password.",
+        "completingSignIn": "Completing sign in…",
+        "forgotTitle": "Reset your password",
+        "forgotDescription": "Enter your work email and we'll send you a link to reset your password.",
+        "sendResetLink": "Send reset link",
+        "resetLinkSent": "If an account exists for {{email}}, a reset link is on its way. Check your inbox.",
+        "backToLogin": "Back to sign in",
+        "requestFailed": "Something went wrong. Please try again.",
+        "resetTitle": "Choose a new password",
+        "newPassword": "New password",
+        "confirmNewPassword": "Confirm new password",
+        "resetPasswordButton": "Reset password",
+        "resetInvalidLink": "This reset link is invalid or incomplete.",
+        "requestNewLink": "Request a new link",
+        "passwordTooShort": "Password must be at least {{count}} characters.",
+        "resetFailed": "Could not reset your password. The link may have expired.",
+        "acceptTerms": "I have read and agree to the <termsLink>Terms of Service</termsLink> and the <privacyLink>Privacy Policy</privacyLink>.",
+        "mustAcceptTerms": "You must accept the Terms of Service and Privacy Policy to continue.",
+        "networkError": "Couldn't reach the server. Check your connection and try again.",
+        "oauthErrors": {
+            "no_linked_account": "No LexFlow account is linked to this sign-in. Sign in with your email and password, then connect Microsoft or Google in Settings → Connected accounts.",
+            "email_not_verified": "Your email address isn't verified with this provider. Verify it with the provider, or sign in with your password.",
+            "invalid_state": "The sign-in request expired or was opened in another window. Please try again.",
+            "oauth_failed": "Signing in with the provider failed. Please try again.",
+            "account_disabled": "This account has been disabled. Contact your firm's administrator.",
+            "mfa_expired": "The verification step timed out. Please sign in again."
+        },
+        "mfa": {
+            "title": "Two-step verification",
+            "ssoTitle": "Finish signing in",
+            "totpHint": "Enter the 6-digit code from your authenticator app.",
+            "recoveryHint": "Enter one of your recovery codes (format xxxx-xxxx). Each code works only once.",
+            "codeLabel": "Authentication code",
+            "recoveryLabel": "Recovery code",
+            "verify": "Verify",
+            "backToSignIn": "Back to sign in",
+            "useRecoveryCode": "Use a recovery code",
+            "useAuthenticator": "Use the authenticator app",
+            "invalidCode": "That code isn't valid. Try again."
+        },
+        "sso": {
+            "or": "or",
+            "continueWith": {
+                "microsoft": "Continue with Microsoft",
+                "google": "Continue with Google"
+            }
+        }
     },
     "search": {
         "title": "Semantic Search",
@@ -256,7 +326,10 @@
     "notifications": {
         "title": "Notifications",
         "noNotifications": "No notifications yet",
-        "markAllRead": "Mark all read"
+        "markAllRead": "Mark all read",
+        "bellLabelUnread_one": "Notifications, {{count}} unread",
+        "bellLabelUnread_other": "Notifications, {{count}} unread",
+        "unread": "Unread"
     },
     "email": {
         "title": "Email Intake",
@@ -306,7 +379,18 @@
             "documentType": "Document Type",
             "aiTag": "AI Tag",
             "general": "General"
-        }
+        },
+        "syncSuccess_one": "Synced {{count}} document to collections",
+        "syncSuccess_other": "Synced {{count}} documents to collections",
+        "deleteWarning_one": "This will remove the tag from {{count}} document. This cannot be undone.",
+        "deleteWarning_other": "This will remove the tag from {{count}} documents. This cannot be undone.",
+        "idLabel": "ID: {{id}}",
+        "rowActions": "Actions for {{name}}",
+        "loadingCollection": "Loading collection...",
+        "notFound": "Collection not found",
+        "backToCollections": "Back to Smart Collections",
+        "viewDescription": "Showing all documents the AI automatically categorized under this collection.",
+        "viewSource": "View Source"
     },
     "casesPage": {
         "title": "Cases",
@@ -316,7 +400,6 @@
         "open": "Open",
         "pending": "Pending",
         "closed": "Closed",
-        "moreFilters": "More Filters",
         "newCase": "New Case",
         "caseTitle": "Case Title",
         "status": "Status",
@@ -325,13 +408,10 @@
         "docs": "Docs",
         "notes": "Notes",
         "viewDetails": "View Details",
-        "editCase": "Edit Case",
         "deleteCase": "Delete",
         "deleteConfirm": "Delete this case?",
-        "editComingSoon": "Edit coming soon",
         "deleteComingSoon": "Delete coming soon",
         "noCases": "No cases match your filters",
-        "loading": "Loading cases...",
         "createFirstCase": "Create First Case",
         "tryAgain": "Try again",
         "noCasesYet": "No cases yet",
@@ -350,7 +430,6 @@
         "assigning": "Assigning...",
         "briefDescPlaceholder": "Brief description of the case and key parties involved...",
         "caseTitlePlaceholder": "e.g., Contract Dispute — Acme Corp",
-        "notAvailable": "N/A",
         "loadFailed": "Failed to load cases. Please try again.",
         "loadingMore": "Loading more cases...",
         "endOfRecords": "End of records",
@@ -363,7 +442,12 @@
         "assignLawyerFailed": "Failed to assign lawyer",
         "lawyerAssigned": "Lawyer assigned successfully",
         "clientFallback": "Client #{{id}}",
-        "entityAddress": "Entity Address"
+        "entityAddress": "Entity Address",
+        "assign": "Assign",
+        "selectLawyer": "Select lawyer",
+        "titleFromEntity": "Case Title — {{name}}",
+        "entityAddressLine": "Entity Address: {{address}}",
+        "rowActions": "Actions for {{title}}"
     },
     "caseDetail": {
         "loading": "Loading case details...",
@@ -387,7 +471,23 @@
         "noteContentPlaceholder": "Enter note content...",
         "addNote": "Add Note",
         "created": "Created",
-        "assignedTo": "Assigned To"
+        "assignedTo": "Assigned To",
+        "loadFailed": "Failed to load the case",
+        "notAvailable": "N/A",
+        "deadlineCreated": "Deadline created",
+        "deadlineUpdated": "Deadline updated",
+        "deadlineSaveFailed": "Failed to save the deadline",
+        "deadlineReopened": "Deadline reopened",
+        "deadlineCompleted": "Deadline completed",
+        "deadlineUpdateFailed": "Failed to update the deadline",
+        "deadlineDeleted": "Deadline deleted",
+        "deleteFailed": "Failed to delete",
+        "noteAdded": "Note added",
+        "noteAddFailed": "Failed to add the note",
+        "noteTimestamp": "{{date}} at {{time}}",
+        "markComplete": "Mark as completed",
+        "deleteDeadline": "Delete deadline",
+        "israelTime": "Israel time"
     },
     "Users": {
         "title": "Users & Roles",
@@ -423,7 +523,8 @@
         "ASSISTANT": "Assistant",
         "VIEWER": "Viewer",
         "SUPERADMIN": "Superadmin",
-        "USER": "User"
+        "USER": "User",
+        "org_admin": "Org Admin"
     },
     "adminOrgs": {
         "title": "Organizations",
@@ -472,7 +573,6 @@
         "privacyNotice": "User IDs are replaced with 12-character SHA-256 hashes. No personal data is exposed in this view.",
         "loading": "Loading audit logs…",
         "loadingMore": "Loading more…",
-        "endOfRecords": "End of records",
         "searchPlaceholder": "Search event, resource, path, or IP..."
     },
     "settingsPage": {
@@ -508,7 +608,13 @@
         "enableIngestion": "Enable ingestion",
         "removeEmail": "Remove",
         "sourceMailbox": "Source",
-        "generatedAddress": "Generated receiving address"
+        "generatedAddress": "Generated receiving address",
+        "deleteEmailConfirm": "Remove this email intake address?",
+        "changePassword": "Change password",
+        "currentPassword": "Current password",
+        "updatePassword": "Update password",
+        "passwordChanged": "Your password was changed.",
+        "passwordChangeFailed": "Could not change the password. Check your current password and try again."
     },
     "documentList": {
         "dropArea": "Drag & drop files here, or click to select",
@@ -539,26 +645,10 @@
         "embeddingPartial": "AI search limited",
         "semanticSearchUnavailable": "AI search is temporarily unavailable",
         "newDocsReceived": "New documents received via email intake",
-        "fileTypeText": "File Type",
-        "fileSize": "Size",
-        "developmentMode": "Development Mode",
-        "developmentModeDesc": "Quick login without OAuth",
-        "devLoginPlaceholder": "Enter any email (e.g. admin@test.com)",
-        "devLogin": "Dev Login",
-        "loggingIn": "Logging in...",
-        "continueWithOAuth": "Or continue with OAuth",
-        "continueWithGoogle": "Continue with Google",
-        "continueWithMicrosoft": "Continue with Microsoft",
-        "secureAuth": "Secure authentication powered by OAuth 2.0",
-        "loginFailed": "Login failed",
-        "aiSearch": "AI Search",
         "textOnly": "Text Only",
-        "textOnlyDesc": "This document was processed but AI analysis is pending",
         "failed": "Failed",
         "completed": "Completed",
-        "analyzing": "Analyzing...",
-        "pollError": "Error fetching document status",
-        "dropAreaHint": "PDF, DOCX, JPG (Max 20MB)",
+        "dropAreaHint": "PDF, DOCX, TXT, JPG, PNG, TIFF — up to 20 MB each. Select or drop several files at once.",
         "loading": "Loading documents...",
         "noDocuments": "No documents found",
         "uploadFirst": "Upload your first document to get started",
@@ -586,7 +676,13 @@
         "dateRange": "Date Range",
         "allStatus": "All Status",
         "from": "From",
-        "to": "To"
+        "to": "To",
+        "processing": "Processing",
+        "partial": "Partially analyzed",
+        "partialHint": "Some parts of this document could not be analyzed. Retry to analyze it again.",
+        "caseNumber": "Case #{{id}}",
+        "removeFilter": "Remove filter",
+        "actionsFor": "Actions for {{filename}}"
     },
     "adminDashboard": {
         "title": "System Overview",
@@ -647,7 +743,18 @@
         },
         "newTenantsThisMonth": "New Tenants This Month",
         "tenantsActivePlatform": "{{count}} tenants currently active on the platform",
-        "noFeatureUsageData": "No feature usage data yet"
+        "noFeatureUsageData": "No feature usage data yet",
+        "lastUpdatedAt": "Last updated: {{time}}",
+        "activeInactive": "{{active}} active · {{inactive}} inactive",
+        "deltaToday": "{{value}} today",
+        "errors_one": "{{count}} error",
+        "errors_other": "{{count}} errors",
+        "uploadedToday_one": "{{count}} uploaded today",
+        "uploadedToday_other": "{{count}} uploaded today",
+        "openedToday_one": "{{count}} opened today",
+        "openedToday_other": "{{count}} opened today",
+        "tenantsActivePlatform_one": "{{count}} tenant currently active on the platform",
+        "tenantsActivePlatform_other": "{{count}} tenants currently active on the platform"
     },
     "adminOrganizations": {
         "title": "Tenant Management",
@@ -690,7 +797,8 @@
         "monthlyDrafts": "Monthly drafts",
         "monthlyDraftsHelper": "0 disables the limit",
         "monthlyTokens": "Monthly tokens",
-        "monthlyTokensHelper": "Blank means unlimited"
+        "monthlyTokensHelper": "Blank means unlimited",
+        "orgMeta": "ID {{id}} · {{slug}} · {{status}}"
     },
     "adminHeader": {
         "systemAdmin": "System Admin Console"
@@ -711,7 +819,9 @@
         "loading": "Loading audit logs…",
         "loadingMore": "Loading more…",
         "endOfRecords": "End of records",
-        "searchPlaceholder": "Search event, resource, path, or IP..."
+        "searchPlaceholder": "Search event, resource, path, or IP...",
+        "totalRecords_one": "· {{count}} total record",
+        "totalRecords_other": "· {{count}} total records"
     },
     "adminAIUsage": {
         "title": "AI Usage",
@@ -750,7 +860,12 @@
         "thLastSeen": "Last seen",
         "loading": "Loading AI usage…",
         "noEvents": "No AI usage events found for the selected filters.",
-        "loadError": "Failed to load AI usage telemetry."
+        "loadError": "Failed to load AI usage telemetry.",
+        "timeRange": "Time range",
+        "lastDays_one": "Last day",
+        "lastDays_other": "Last {{count}} days",
+        "successfulCalls_one": "{{count}} successful call",
+        "successfulCalls_other": "{{count}} successful calls"
     },
     "orgAIUsage": {
         "title": "AI Usage",
@@ -806,7 +921,10 @@
             "success": "Success",
             "error": "Error",
             "timeout": "Timeout"
-        }
+        },
+        "statusSuccess": "Success",
+        "statusError": "Error",
+        "statusTimeout": "Timeout"
     },
     "adminUsers": {
         "title": "User Analytics",
@@ -832,29 +950,9 @@
         "status": "Status"
     },
     "documentsPage": {
-        "title": "All Documents",
-        "loading": "Loading documents...",
         "error": "Error",
-        "fetchFailed": "Failed to fetch documents",
-        "noDocuments": "No documents found. Upload documents from case pages.",
-        "caseLabel": "Case #",
-        "unclassified": "Unclassified",
-        "pages": "pages",
-        "language": "Language",
-        "fullText": "Full Text",
         "metadata": "Metadata",
-        "viewText": "📄 Text",
-        "viewMeta": "🔍 Meta",
-        "loading_short": "⏳",
         "modalTitle": "Full Text",
-        "metadataTitle": "Extracted Metadata",
-        "dates": "📅 Dates",
-        "entities": "👥 Entities",
-        "amounts": "💰 Amounts",
-        "caseNumbers": "📋 Case Numbers",
-        "none": "None",
-        "noContent": "No content extracted yet.",
-        "extractText": "Go to the case page and click \"View Content\" to extract text.",
         "classificationFilter": "Classification",
         "classificationPlaceholder": "e.g., Contract, Invoice...",
         "searchDocuments": "Search documents by name or content...",
@@ -867,10 +965,6 @@
         "noDocumentsUploaded": "No documents uploaded yet."
     },
     "dashboardPage": {
-        "title": "Dashboard",
-        "subtitle": "Welcome to your LegalOS dashboard.",
-        "loading": "Loading dashboard...",
-        "totalCases": "Total Cases",
         "activeCases": "Active Cases",
         "activeCasesDesc": "Cases currently open",
         "documents": "Documents",
@@ -882,12 +976,9 @@
         "dueIn7Days": "Due in 7 Days",
         "unassigned": "Unassigned",
         "compliance": "Compliance",
-        "recentCases": "Recent Cases",
         "viewAll": "View All →",
         "recentDocuments": "Recent Documents",
         "status": "Status",
-        "noCases": "No cases yet. Create your first case!",
-        "noDocuments": "No documents yet. Upload documents from case pages!",
         "teamPerformance": "Team Performance",
         "members": "members",
         "name": "Name",
@@ -946,29 +1037,17 @@
         "completedDesc": "Already linked and filed",
         "reviewStepInbox": "Choose a message",
         "reviewStepAi": "Check AI findings",
-        "reviewStepRoute": "Route to a case"
+        "reviewStepRoute": "Route to a case",
+        "loadFailed": "Failed to load intake items",
+        "linkedToCase": "Linked to: {{title}}",
+        "approveFailed": "Failed to approve item",
+        "urgentCount_one": "{{count}} urgent",
+        "urgentCount_other": "{{count}} urgent",
+        "showFilters": "Show filters"
     },
     "emailClient": {
-        "loading": "Loading emails...",
-        "syncInboxes": "Sync Inboxes",
-        "intake": "Intake",
-        "processed": "Processed",
-        "trash": "Trash",
-        "gmailConnected": "Gmail Connected",
-        "loginGoogle": "Login with Google to sync",
-        "searchPlaceholder": "Search mail...",
-        "noEmails": "No emails yet.",
-        "clickSync": "Click \"Sync Inboxes\" to fetch emails.",
-        "attachToCase": "Attach to Case",
-        "createClient": "Create Client",
-        "attachments": "Attachments",
-        "preview": "Preview",
-        "noEmailsLoaded": "No emails loaded",
-        "syncInstruction": "Click \"Sync Inboxes\" to fetch emails from your configured accounts.",
-        "syncSuccess": "Emails synced successfully!",
         "loginRequired": "Please login with Google to sync emails",
-        "gmailExpired": "Gmail access expired. Please login again.",
-        "syncFailed": "Sync failed"
+        "gmailExpired": "Gmail access expired. Please login again."
     },
     "languageSwitcher": {
         "switchToEnglish": "Switch to English",
@@ -990,11 +1069,8 @@
         "caseNumber": "Case #",
         "unclassified": "Unclassified",
         "noMatches": "No matches found",
-        "noMatchesDesc": "We couldn't find any clients, cases, or documents matching \"{{query}}\"."
-    },
-    "login": {
-        "title": "LegalOS",
-        "subtitle": "Legal Document Intelligence System"
+        "noMatchesDesc": "We couldn't find any clients, cases, or documents matching \"{{query}}\".",
+        "openOriginal": "Open original file: {{filename}}"
     },
     "forms": {
         "emailAddress": "Email Address",
@@ -1041,17 +1117,15 @@
         "analysisModeChunkedBanner": "Insights were merged from multiple sections of this long document. Some details may only appear in the full text.",
         "notFound": "Document not found",
         "readingTitle": "Reading document",
-        "readingDescription": "LegalOS AI is extracting text from your document. You will be able to view the text in a few moments.",
+        "readingDescription": "LexFlow AI is extracting text from your document. You will be able to view the text in a few moments.",
         "runningOcr": "Running OCR...",
         "processingFailed": "Processing failed",
-        "processingFailedDescription": "LegalOS AI encountered an error while trying to read and analyze this document.",
+        "processingFailedDescription": "LexFlow AI encountered an error while trying to read and analyze this document.",
         "backToDocuments": "Back to documents",
         "deleteFile": "Delete file",
         "deleteDocument": "Delete document",
         "retry": "Retry",
         "unknown": "Unknown",
-        "pageCount": "{{count}} page",
-        "pageCount_plural": "{{count}} pages",
         "aiAnalysisInProgress": "AI analysis in progress",
         "openOcrTab": "Open the OCR tab to load extracted text.",
         "askTitle": "Ask about {{filename}}",
@@ -1059,7 +1133,6 @@
         "generatingInsightsDescription": "We're currently analyzing the text to extract parties, dates, and a professional summary. This will update automatically.",
         "aiSummary": "AI Summary",
         "importantDates": "Important Dates",
-        "unknownDate": "Unknown date",
         "tags": "Tags",
         "partiesInvolved": "Parties Involved",
         "entityId": "ID",
@@ -1081,12 +1154,19 @@
             "aiSearchLimited": "AI search limited",
             "processingError": "Processing error"
         },
-        "deleteConfirmation": "Are you sure you want to delete"
+        "deleteConfirmation": "Are you sure you want to delete",
+        "downloadFailed": "Could not open the file. Please try again.",
+        "failureReason": "Reason: {{reason}}",
+        "noContentAvailable": "No content available",
+        "previewUnavailable": "The original file preview is unavailable. Showing the extracted text instead.",
+        "pageCount_one": "{{count}} page",
+        "pageCount_other": "{{count}} pages"
     },
     "confirm": {
         "title": "Are you sure?",
         "confirmBtn": "Confirm",
-        "deleteBtn": "Delete"
+        "deleteBtn": "Delete",
+        "deleteDeadline": "Are you sure you want to delete this deadline?"
     },
     "modals": {
         "confirm": "Confirm",
@@ -1095,5 +1175,700 @@
         "deleteFailed": "Failed to delete",
         "saveChanges": "Save Changes",
         "discardChanges": "Discard Changes"
+    },
+    "invite": {
+        "noToken": "Invalid invitation link — no token was found in the URL.",
+        "invalidLinkTitle": "Invalid link",
+        "returnToLogin": "Return to sign in",
+        "title": "Join your team",
+        "description": "You've been invited to join the workspace. Set your password below to get access.",
+        "submit": "Accept invitation & create account",
+        "failed": "Failed to accept the invitation. The link may have expired or is invalid."
+    },
+    "errors": {
+        "boundaryTitle": "Something went wrong",
+        "boundaryBody": "An unexpected error occurred. Reloading the page usually fixes it. If it keeps happening, contact support and include the reference below.",
+        "reload": "Reload page",
+        "goHome": "Go to dashboard",
+        "reference": "Reference: {{id}}"
+    },
+    "notFound": {
+        "title": "Page not found",
+        "body": "The page you are looking for doesn't exist or has moved."
+    },
+    "deadlines": {
+        "suggestedBadge": "Suggested by AI — confirm",
+        "suggestedBanner_one": "{{count}} deadline was suggested by AI and needs your confirmation.",
+        "suggestedBanner_other": "{{count}} deadlines were suggested by AI and need your confirmation.",
+        "confirm": "Confirm",
+        "dismiss": "Dismiss",
+        "confirmed": "Deadline confirmed",
+        "dismissed": "Suggestion dismissed",
+        "overdue": "Overdue",
+        "confidence": "{{percent}}% confidence",
+        "deadline": "Deadline",
+        "daysOverdue_one": "{{count}} day overdue",
+        "daysOverdue_other": "{{count}} days overdue",
+        "daysLeft_one": "in {{count}} day",
+        "daysLeft_other": "in {{count}} days",
+        "types": {
+            "hearing": "Hearing",
+            "filing": "Filing",
+            "response": "Response",
+            "appeal": "Appeal",
+            "statute_of_limitations": "Statute of limitations",
+            "other": "Other"
+        },
+        "reviewCount_one": "{{count}} AI-suggested deadline awaiting review",
+        "reviewCount_other": "{{count}} AI-suggested deadlines awaiting review",
+        "reviewMore_one": "+{{count}} more — open the case to review",
+        "reviewMore_other": "+{{count}} more — open the cases to review"
+    },
+    "upload": {
+        "listLabel": "Uploads",
+        "progressLabel": "Uploading {{name}}",
+        "dismiss": "Dismiss {{name}}",
+        "successCount_one": "{{count}} file uploaded",
+        "successCount_other": "{{count}} files uploaded",
+        "failedCount_one": "{{count}} file could not be uploaded",
+        "failedCount_other": "{{count}} files could not be uploaded",
+        "errors": {
+            "type": "File type not supported. Allowed: {{types}}",
+            "size": "File is larger than {{maxMb}} MB",
+            "empty": "File is empty"
+        }
+    },
+    "askAI": {
+        "title": "Ask AI about this case",
+        "placeholder": "Ask a legal question about this case…",
+        "thinking": "Analyzing…",
+        "clear": "Clear chat",
+        "send": "Send question",
+        "timeout": "The AI answer timed out. Try a shorter question or try again in a moment.",
+        "error": "An unexpected error occurred. Please try again.",
+        "you": "You",
+        "assistant": "AI assistant",
+        "citationDoc": "Doc {{id}}",
+        "citationPage": "p. {{page}}",
+        "stop": "Stop",
+        "stopped": "Stopped — the answer may be incomplete.",
+        "aiGeneratedNotice": "AI-generated — verify before relying on it.",
+        "quoteVerified": "Quote verified in the document",
+        "quoteUnverified": "Quote not found in the document — check it",
+        "openAtPage": "Open the document at this page",
+        "legalReferences": "Legal references",
+        "kindStatute": "Statute",
+        "kindCase": "Case law",
+        "unverifiedReference": "Unverified — check before relying",
+        "rateLimited": "Too many questions. Try again in {{seconds}} seconds.",
+        "rateLimitedGeneric": "Too many questions. Please wait a moment and try again."
+    },
+    "intake": {
+        "loadFailed": "Failed to load intake details",
+        "selectCaseFirst": "Please select a case first",
+        "confirmed": "Intake item confirmed and linked to the case",
+        "confirmFailed": "Failed to confirm the intake item",
+        "dismissed": "Item dismissed",
+        "dismissFailed": "Failed to dismiss the item",
+        "deadlineCount_one": "{{count}} deadline",
+        "deadlineCount_other": "{{count}} deadlines",
+        "tabs": {
+            "ai": "AI analysis",
+            "email": "Original email"
+        },
+        "originalEmailContent": "Original email content",
+        "documentData": "Document data",
+        "documentDataHint": "Primary review area: extracted fields, dates, parties, amounts and deadlines.",
+        "entityCount_one": "{{count}} entity",
+        "entityCount_other": "{{count}} entities",
+        "dateCount_one": "{{count}} date",
+        "dateCount_other": "{{count}} dates",
+        "overview": "Overview",
+        "overviewHint": "Classification and document identifiers",
+        "pendingAnalysis": "Pending analysis",
+        "deadlines": "Deadlines",
+        "deadlinesHint": "Detected action dates",
+        "deadlinesOverdueHint": "Contains overdue deadlines",
+        "confirmDeadlinesHint": "Confirm detected deadlines when routing this document.",
+        "parties": "Parties & entities",
+        "partiesHint": "People, companies and firms detected in the document",
+        "showFewerParties": "Show fewer parties",
+        "showMoreParties_one": "Show {{count}} more party",
+        "showMoreParties_other": "Show {{count}} more parties",
+        "extractedDates": "Extracted dates",
+        "extractedDatesHint": "All dates found during analysis",
+        "showFewerDates": "Show fewer dates",
+        "showMoreDates_one": "Show {{count}} more date",
+        "showMoreDates_other": "Show {{count}} more dates",
+        "financialTerms": "Financial terms",
+        "financialTermsHint": "Amounts, payers and payees detected",
+        "from": "From: {{name}}",
+        "to": "To: {{name}}",
+        "summaryUnavailable": "AI summary not yet available",
+        "suggestedCase": "Suggested case",
+        "matchConfidence": "{{level}} match",
+        "confidence": {
+            "high": "High",
+            "medium": "Medium",
+            "low": "Low"
+        },
+        "useSuggestion": "Use this suggestion",
+        "noSuggestedCase": "No matching case was found automatically",
+        "routing": "Routing",
+        "linkToCase": "Link to case",
+        "selectCase": "— Select case —",
+        "linkedToCase": "Linked to case #{{id}}",
+        "processed": "This item has been processed",
+        "delete": "Delete intake",
+        "saveDraft": "Save draft",
+        "saveDraftSoon": "Coming soon",
+        "confirmAndRoute": "Confirm & route",
+        "priority": {
+            "urgent": "Urgent",
+            "high": "High",
+            "medium": "Medium",
+            "low": "Low"
+        },
+        "requiresAction": "Requires action",
+        "overdueDays_one": "Overdue by {{count}} day",
+        "overdueDays_other": "Overdue by {{count}} days",
+        "dueInDays_one": "Due in {{count}} day",
+        "dueInDays_other": "Due in {{count}} days",
+        "noDeadline": "No deadline",
+        "approve": "Approve",
+        "quickApprove": "Approve suggested routing for {{subject}}",
+        "prepareResponse": "Prepare response",
+        "prepareNeedsCase": "Choose the case first",
+        "responseType": "What are you filing?",
+        "responseInstructions": "Instructions for the draft (optional)",
+        "responseInstructionsPlaceholder": "e.g. agree to mediation, subject to a joint mediator",
+        "startDrafting": "Start drafting",
+        "responseStarted": "Drafting started",
+        "responseFailed": "Could not start the response",
+        "pastDate": "Past date"
+    },
+    "workflows": {
+        "sectionTitle": "Response workflows",
+        "newWorkflow": "New workflow",
+        "starting": "Starting…",
+        "start": "Start workflow",
+        "cancel": "Cancel workflow",
+        "cancelConfirm": "Cancel this workflow?",
+        "needsDocument": "Upload and process a document first",
+        "startHint": "Start a new court response workflow",
+        "createFailed": "Failed to create the workflow",
+        "empty": "No workflows yet",
+        "emptyHint": "Upload a legal document and start a workflow to generate an AI-drafted court response.",
+        "rowTitle": "Workflow #{{id}} · {{type}}",
+        "workflowNumber": "Workflow #{{id}}",
+        "headerTitle": "Court response workflow",
+        "headerSubtitle": "Workflow #{{id}} · Case #{{caseId}}",
+        "loading": "Loading workflow…",
+        "notFound": "Workflow not found",
+        "backToCase": "Back to case",
+        "breadcrumb": "Breadcrumb",
+        "error": "Workflow error",
+        "live": "Live",
+        "polling": "Polling",
+        "retry": "Retry",
+        "retryStep": "Retry step: {{step}}",
+        "attempt": "attempt {{count}}",
+        "pipelineProgress": "Pipeline progress",
+        "activity": "Activity",
+        "activityCount": "Activity ({{count}})",
+        "noActivity": "No activity yet",
+        "splitTitle": "Split review workspace",
+        "splitHint": "Review the source document and edit the AI draft side by side.",
+        "noSourceDocument": "No source document",
+        "noSourceDocumentHint": "Attach a document to this workflow to enable review.",
+        "sourceDocument": "Source document",
+        "text": "Text",
+        "openInNewTab": "Open in a new tab",
+        "types": {
+            "COURT_RESPONSE": "Court response"
+        },
+        "groups": {
+            "intake": "Intake",
+            "processing": "Processing",
+            "drafting": "Drafting",
+            "review": "Review",
+            "bundle": "Bundle"
+        },
+        "steps": {
+            "intake_capture": "Intake",
+            "intake_persist_source_document": "Persist document",
+            "document_ocr": "OCR",
+            "document_ai_analysis": "AI analysis",
+            "draft_generate": "Generate draft",
+            "draft_normalize_to_editor_doc": "Normalize draft",
+            "review_human_edit": "Human review",
+            "review_approve": "Approve",
+            "bundle_collect_attachments": "Collect attachments",
+            "bundle_redact": "Redact",
+            "bundle_paginate": "Paginate",
+            "bundle_table_of_contents": "Table of contents",
+            "bundle_validate_size": "Validate size",
+            "bundle_chunk_for_court": "Chunk for court",
+            "bundle_finalize": "Finalize bundle"
+        },
+        "stepStatus": {
+            "PENDING": "Pending",
+            "QUEUED": "Queued",
+            "RUNNING": "Running",
+            "WAITING_FOR_HUMAN": "Waiting for review",
+            "BLOCKED": "Blocked",
+            "COMPLETED": "Completed",
+            "FAILED": "Failed",
+            "SKIPPED": "Skipped",
+            "CANCELLED": "Cancelled"
+        },
+        "status": {
+            "CREATED": "Created",
+            "INTAKE_RECEIVED": "Intake received",
+            "INGESTING": "Ingesting",
+            "INGESTION_FAILED": "Ingestion failed",
+            "AI_ANALYZING": "AI analyzing",
+            "AI_DRAFTING": "AI drafting",
+            "AI_DRAFT_FAILED": "Draft failed",
+            "PENDING_HUMAN_REVIEW": "Pending review",
+            "IN_HUMAN_REVIEW": "In review",
+            "REVISION_REQUESTED": "Revision requested",
+            "APPROVED_FOR_ASSEMBLY": "Approved",
+            "ASSEMBLING_BUNDLE": "Assembling bundle",
+            "ASSEMBLY_FAILED": "Assembly failed",
+            "READY_FOR_COURT_SUBMISSION": "Ready for court",
+            "SUBMITTED": "Submitted",
+            "ARCHIVED": "Archived",
+            "CANCELLED": "Cancelled"
+        },
+        "draftStatus": {
+            "AI_GENERATED": "AI generated",
+            "IN_REVIEW": "In review",
+            "APPROVED": "Approved",
+            "REVISION_REQUESTED": "Revision requested"
+        },
+        "editor": {
+            "toolbar": "Formatting",
+            "label": "Draft editor",
+            "bold": "Bold",
+            "italic": "Italic",
+            "underline": "Underline",
+            "heading1": "Heading 1",
+            "heading2": "Heading 2",
+            "paragraph": "Paragraph",
+            "bulletList": "Bullet list",
+            "orderedList": "Numbered list",
+            "blockquote": "Quote",
+            "placeholder": "Draft content will appear here…",
+            "noDraft": "No draft yet",
+            "noDraftHint": "Start the workflow to generate an AI draft.",
+            "saved": "✓ Saved",
+            "saving": "Saving…",
+            "unsaved": "Unsaved changes",
+            "revisionLabel": "Revision instructions",
+            "revisionPlaceholder": "Describe what should change in the next draft…",
+            "requestRevision": "Request revision",
+            "approve": "✓ Approve draft",
+            "approving": "Approving…"
+        },
+        "bundle": {
+            "title": "Court bundle assembly",
+            "number": "Bundle #{{id}}",
+            "maxPerChunk": "Max {{size}} per chunk",
+            "start": "Start assembly",
+            "retry": "Retry assembly",
+            "stagesTitle": "Assembly stages",
+            "failed": "Assembly failed",
+            "manifest": "Manifest",
+            "download": "Download final bundle",
+            "downloadFailed": "Could not download the bundle. Please try again.",
+            "showChunks": "Show chunks",
+            "chunks": "Court chunks ({{count}})",
+            "pages": "Pages {{start}}–{{end}}",
+            "status": {
+                "PENDING": "Pending",
+                "ASSEMBLING": "Assembling",
+                "READY": "Ready",
+                "FAILED": "Failed"
+            },
+            "stages": {
+                "resolveDraft": "Resolving approved draft",
+                "renderPdf": "Rendering draft to PDF",
+                "collectAttachments": "Collecting attachments",
+                "normalizePdfs": "Normalizing PDFs",
+                "applyRedactions": "Applying redactions",
+                "tableOfContents": "Generating table of contents",
+                "mergeDocuments": "Merging documents",
+                "pagination": "Adding pagination",
+                "validateSize": "Validating size",
+                "splitChunks": "Splitting into court chunks",
+                "persistManifest": "Saving manifest"
+            }
+        },
+        "responseTypes": {
+            "statement_of_defense": "Statement of defence (כתב הגנה)",
+            "response_to_motion": "Response to a motion (תגובה לבקשה)",
+            "extension_request": "Extension request (בקשה להארכת מועד)",
+            "notice_to_court": "Notice to the court (הודעה לבית המשפט)",
+            "other": "Other court document"
+        },
+        "filing": {
+            "exhibitsTitle": "Exhibits (נספחים)",
+            "exhibitsHelp": "Choose the documents to attach, in order. They are numbered נספח 1, 2, 3… with an index and a cover sheet each.",
+            "useSuggestions": "Use the draft's references",
+            "draftCites": "The draft cites:",
+            "exhibitN": "Exhibit {{n}}",
+            "labelPlaceholder": "What this exhibit is",
+            "labelFor": "Description of exhibit {{n}}",
+            "moveUp": "Move up",
+            "moveDown": "Move down",
+            "remove": "Remove",
+            "noExhibits": "No exhibits yet.",
+            "addExhibit": "Add a document as an exhibit…",
+            "sourceDocument": "the court document",
+            "saveExhibits": "Save exhibits",
+            "exhibitsSaved": "Exhibits saved",
+            "reassembleHint": "Assemble the package again after saving.",
+            "checklistTitle": "Before you file in Net HaMishpat",
+            "filedTitle": "Filed in Net HaMishpat",
+            "filedOn": "Filed on {{date}}",
+            "filedReference": "Reference: {{reference}}",
+            "deadlinesClosed": "{{count}} deadline(s) closed",
+            "volumesTitle": "Files to upload",
+            "download": "Download",
+            "uploadHint": "Upload these files in Net HaMishpat in this order, or let the LexFlow Connector attach them.",
+            "closeDeadlines": "This filing satisfies:",
+            "reference": "Net HaMishpat reference",
+            "referencePlaceholder": "e.g. 12345678",
+            "markFiled": "Mark as filed",
+            "filedToast": "Filing recorded; the deadline is closed",
+            "fixErrorsFirst": "Fix the items marked ✕ before filing.",
+            "loadFailed": "Could not load the filing details",
+            "saveFailed": "Could not save the exhibits",
+            "downloadFailed": "Could not download the file",
+            "fileFailed": "Could not record the filing",
+            "status": {
+                "ok": "OK",
+                "warning": "Warning",
+                "error": "Must fix",
+                "info": "Note"
+            },
+            "check": {
+                "draft_approved": {
+                    "ok": "Draft approved by a lawyer",
+                    "error": "The draft is not approved yet"
+                },
+                "exhibit_references": {
+                    "ok": "Every exhibit the draft cites is attached ({{attached}})",
+                    "warning": "Attached but not cited in the draft: exhibit {{uncited}}",
+                    "error": "The draft cites exhibits that are not attached: {{missing}}"
+                },
+                "package_assembled": {
+                    "ok": "Package assembled",
+                    "error": "The package is not assembled yet {{error}}"
+                },
+                "package_outdated": {
+                    "error": "Exhibits or the draft changed after assembly — assemble again"
+                },
+                "file_sizes": {
+                    "ok": "{{volumes}} file(s), largest {{largest_mb}} MB (limit {{max_mb}} MB)",
+                    "error": "A file is over the {{max_mb}} MB limit ({{largest_mb}} MB)"
+                },
+                "scanned_exhibits": {
+                    "warning": "Scanned exhibits without searchable text: {{exhibits}}"
+                },
+                "converted_exhibits": {
+                    "warning": "Word exhibits converted to PDF — check their formatting: {{exhibits}}"
+                },
+                "signature_block": {
+                    "ok": "Signature block present",
+                    "warning": "No signature block at the end of the draft"
+                },
+                "case_number": {
+                    "ok": "Case number {{case_number}} appears in the draft",
+                    "warning": "Case number {{case_number}} does not appear in the draft"
+                },
+                "deadline": {
+                    "ok": "Deadline {{date}} — {{days}} days left",
+                    "warning": "Deadline {{date}} — only {{days}} days left",
+                    "error": "Deadline {{date}} has passed",
+                    "info": "No open deadline is linked to this filing"
+                }
+            }
+        }
+    },
+    "legal": {
+        "terms": "Terms of Service",
+        "privacy": "Privacy Policy",
+        "accessibility": "Accessibility Statement",
+        "footerNav": "Legal",
+        "back": "Back",
+        "draftNotice": "Draft — to be replaced by counsel-approved text. This page is a placeholder and is not a binding legal document.",
+        "lastUpdated": "Last updated: {{date}}",
+        "lastUpdatedPlaceholder": "[date to be set by counsel]",
+        "termsPage": {
+            "title": "Terms of Service",
+            "intro": "These Terms of Service govern the use of LexFlow (the \"Service\") by law firms and their authorized users. [Placeholder — final text to be provided by counsel.]",
+            "sections": {
+                "acceptance": {
+                    "title": "Acceptance of the terms",
+                    "body": "By creating a workspace or using the Service you confirm that you are authorized to bind your firm and that you accept these terms. [Placeholder]"
+                },
+                "service": {
+                    "title": "The Service",
+                    "body": "LexFlow provides document management, AI-assisted analysis, deadline tracking and drafting tools for law firms. Features may change over time. [Placeholder]"
+                },
+                "accounts": {
+                    "title": "Accounts and security",
+                    "body": "Each user must keep their credentials confidential. The firm is responsible for the users it invites and for their roles and permissions. [Placeholder]"
+                },
+                "customerData": {
+                    "title": "Customer data",
+                    "body": "The firm retains all rights in the documents and data it uploads. We process that data only to provide the Service, as described in the Privacy Policy and the data processing agreement. [Placeholder]"
+                },
+                "aiOutput": {
+                    "title": "AI-generated output",
+                    "body": "Summaries, extracted deadlines, answers and drafts produced by AI may be inaccurate or incomplete. They are not legal advice and must be reviewed by a qualified lawyer before being relied upon. Deadlines suggested by AI are not active until a user confirms them. [Placeholder]"
+                },
+                "acceptableUse": {
+                    "title": "Acceptable use",
+                    "body": "You may not use the Service unlawfully, attempt to access other customers' data, disrupt the Service, or upload malicious files. [Placeholder]"
+                },
+                "confidentiality": {
+                    "title": "Confidentiality and professional privilege",
+                    "body": "We treat customer content as confidential and do not use it to train general-purpose AI models. [Placeholder — wording on privilege to be confirmed by counsel.]"
+                },
+                "fees": {
+                    "title": "Fees and payment",
+                    "body": "Fees, billing periods and taxes are set out in the order form or subscription plan. [Placeholder]"
+                },
+                "liability": {
+                    "title": "Warranties and limitation of liability",
+                    "body": "The Service is provided \"as is\" to the extent permitted by law. Limitations of liability will be set out here. [Placeholder]"
+                },
+                "termination": {
+                    "title": "Term, termination and data export",
+                    "body": "Either party may terminate as described here. On termination the firm may export its data for a limited period, after which it is deleted. [Placeholder]"
+                },
+                "law": {
+                    "title": "Governing law and jurisdiction",
+                    "body": "These terms are governed by the laws of the State of Israel; the competent courts in Tel Aviv-Jaffa have exclusive jurisdiction. [Placeholder]"
+                },
+                "contact": {
+                    "title": "Contact",
+                    "body": "Questions about these terms: [legal contact email to be added]."
+                }
+            }
+        },
+        "privacyPage": {
+            "title": "Privacy Policy",
+            "intro": "This policy explains how LexFlow processes personal data, in accordance with the Israeli Protection of Privacy Law, 5741-1981 and its regulations (including the Data Security Regulations), and the GDPR where applicable. [Placeholder — final text to be provided by counsel.]",
+            "sections": {
+                "roles": {
+                    "title": "Controller and processor roles",
+                    "body": "For documents and case data that a firm uploads, the firm is the controller (database owner) and LexFlow acts as a processor on its behalf. For account, billing and usage data about our customers' users, LexFlow is the controller. [Placeholder]"
+                },
+                "dataCategories": {
+                    "title": "Categories of data",
+                    "body": "• Account data: name, work email, role, organization.\n• Customer content: documents, emails, case notes and the personal data they contain, which may include sensitive data about clients and other parties.\n• Usage and technical data: logs, IP address, device and browser information, audit trail.\n• Billing data. [Placeholder]"
+                },
+                "purposes": {
+                    "title": "Purposes and legal basis",
+                    "body": "Providing and securing the Service, AI-assisted processing requested by the firm, support, billing, legal compliance and service improvement using aggregated or de-identified data. [Placeholder]"
+                },
+                "subProcessors": {
+                    "title": "Sub-processors",
+                    "body": "We use the following categories of sub-processors (full list with locations to be published):\n• Cloud hosting and database: [provider, region]\n• File storage: [provider, region]\n• AI model providers (document analysis, embeddings, drafting): [providers, regions, zero-retention terms]\n• OCR: [provider]\n• Email delivery: [provider]\n• Error monitoring: [provider]\n[Placeholder]"
+                },
+                "transfers": {
+                    "title": "International transfers",
+                    "body": "Where data is transferred outside Israel, we rely on the mechanisms permitted under the Privacy Protection (Transfer of Data to Databases Abroad) Regulations, 5761-2001. [Placeholder]"
+                },
+                "retention": {
+                    "title": "Retention",
+                    "body": "Customer content is kept for the term of the subscription and deleted within [X] days after termination, unless the firm instructs otherwise or law requires retention. Logs are kept for [X] months. [Placeholder]"
+                },
+                "security": {
+                    "title": "Security",
+                    "body": "Encryption in transit and at rest, tenant isolation, role-based access control, short-lived file links and audit logging. [Placeholder]"
+                },
+                "rights": {
+                    "title": "Your rights",
+                    "body": "Data subjects may request to review and correct their personal data under sections 13–14 of the Protection of Privacy Law. Requests about customer content are handled together with the relevant firm as controller. [Placeholder]"
+                },
+                "cookies": {
+                    "title": "Cookies and local storage",
+                    "body": "We use strictly necessary cookies and browser storage for sign-in and preferences (such as language). We do not use advertising cookies. [Placeholder]"
+                },
+                "contact": {
+                    "title": "Contact and privacy officer",
+                    "body": "Privacy questions and requests: [privacy contact email / DPO details to be added]."
+                }
+            }
+        },
+        "accessibilityPage": {
+            "title": "Accessibility Statement",
+            "intro": "LexFlow is committed to making its service accessible to people with disabilities, in accordance with the Equal Rights for Persons with Disabilities Law, 5758-1998 and the Equal Rights for Persons with Disabilities (Service Accessibility Adjustments) Regulations, 5773-2013. [Placeholder — final text to be provided by counsel.]",
+            "sections": {
+                "commitment": {
+                    "title": "Our commitment",
+                    "body": "We aim to give every user — including users of screen readers, keyboard-only navigation and magnification — an equal experience. [Placeholder]"
+                },
+                "standard": {
+                    "title": "Standard",
+                    "body": "The service is being adapted to Israeli Standard IS 5568, which is based on the WCAG 2.0 guidelines at level AA. [Placeholder — conformance level to be confirmed after an audit.]"
+                },
+                "measures": {
+                    "title": "Accessibility measures",
+                    "body": "• Full Hebrew right-to-left support and English.\n• Keyboard navigation and visible focus indicators.\n• Labels for form fields and buttons, and screen-reader announcements for status messages.\n• Sufficient color contrast and readable text sizes. [Placeholder]"
+                },
+                "limitations": {
+                    "title": "Known limitations",
+                    "body": "Some areas, such as previews of uploaded third-party documents and certain charts, may not yet be fully accessible. We are working to fix them. [Placeholder]"
+                },
+                "coordinator": {
+                    "title": "Accessibility coordinator",
+                    "body": "If you encounter an accessibility issue, contact our accessibility coordinator: [name, phone, email to be added]. We will respond within [X] business days."
+                }
+            }
+        }
+    },
+    "connectedAccounts": {
+        "title": "Connected accounts",
+        "description": "Sign in to LexFlow with your firm's Microsoft 365 or Google account. Your password keeps working too.",
+        "providers": {
+            "microsoft": "Microsoft",
+            "google": "Google"
+        },
+        "linked": "Connected",
+        "notLinked": "Not connected",
+        "link": "Connect",
+        "unlink": "Disconnect",
+        "unlinkConfirm": "Disconnect {{provider}}? You won't be able to sign in with it until you connect it again.",
+        "unlinked": "{{provider}} disconnected",
+        "unlinkFailed": "Couldn't disconnect the account.",
+        "linkedSuccess": "{{provider}} connected. You can now sign in with it.",
+        "errors": {
+            "already_linked_elsewhere": "This account is already linked to another LexFlow user.",
+            "invalid_state": "The connection request expired. Please try again.",
+            "oauth_failed": "Connecting the account failed. Please try again."
+        }
+    },
+    "mfa": {
+        "codes": {
+            "title": "Save your recovery codes",
+            "warning": "Keep these codes somewhere safe (for example a password manager). If you lose your phone, each code lets you sign in once. They won't be shown again.",
+            "listLabel": "Recovery codes",
+            "copyAll": "Copy all",
+            "download": "Download as text file",
+            "savedConfirm": "I saved these codes in a safe place",
+            "done": "Done",
+            "fileHeader": "LexFlow recovery codes",
+            "fileFooter": "Each code can be used once. Keep this file private."
+        },
+        "setup": {
+            "title": "Set up two-factor authentication",
+            "step1": "1. Scan this QR code with an authenticator app",
+            "step1Hint": "For example Microsoft Authenticator, Google Authenticator or 1Password.",
+            "qrAlt": "QR code for adding LexFlow to your authenticator app",
+            "manualEntry": "Can't scan it? Enter this key manually:",
+            "copySecret": "Copy key",
+            "step2": "2. Enter the 6-digit code shown in the app",
+            "enable": "Verify and turn on",
+            "invalidCode": "That code didn't work. Make sure your phone's clock is set automatically and try again.",
+            "startFailed": "Couldn't start the setup. Please try again."
+        },
+        "required": {
+            "title": "Your firm requires two-factor authentication",
+            "description": "To protect client data, set up an authenticator app before you continue. It takes about a minute."
+        },
+        "settings": {
+            "title": "Two-factor authentication",
+            "description": "Protect your account with a code from an authenticator app in addition to your password.",
+            "on": "On",
+            "off": "Off",
+            "loadFailed": "Couldn't load your two-factor authentication status.",
+            "requiredByOrg": "Your firm requires two-factor authentication. Set it up now to keep your access.",
+            "codesRemaining_one": "{{count}} recovery code left.",
+            "codesRemaining_other": "{{count}} recovery codes left.",
+            "codesLow": "Generate new ones soon.",
+            "setUp": "Set up",
+            "enabled": "Two-factor authentication is on",
+            "disabled": "Two-factor authentication is off",
+            "regenerate": "Generate new recovery codes",
+            "regenerateDescription": "Your current recovery codes will stop working. Enter a code from your authenticator app to continue.",
+            "regenerateSubmit": "Generate codes",
+            "disable": "Turn off",
+            "disableBlocked": "Your firm requires two-factor authentication, so it can't be turned off.",
+            "disableTitle": "Turn off two-factor authentication?",
+            "disableDescription": "Your account will be protected by your password only. Confirm with your password and a current code from your authenticator app.",
+            "disableSubmit": "Turn off"
+        }
+    },
+    "orgSecurity": {
+        "title": "Firm security",
+        "description": "These settings apply to everyone in your firm.",
+        "loadFailed": "Couldn't load the firm's security settings.",
+        "requireMfa": "Require two-factor authentication",
+        "requireMfaDescription": "Members without two-factor authentication will be asked to set it up before they can continue working.",
+        "requireMfaConfirm": "Require two-factor authentication for everyone in the firm? Members who haven't set it up will be asked to do so on their next action.",
+        "requireMfaConfirmSelf": "You haven't set up two-factor authentication yourself. After you turn this on you'll be asked to set it up right away. Continue?",
+        "requireMfaEnable": "Require",
+        "mfaRequiredOn": "Two-factor authentication is now required",
+        "mfaRequiredOff": "Two-factor authentication is no longer required",
+        "saveFailed": "Couldn't save the setting.",
+        "policySaved": "AI data policy updated",
+        "saving": "Saving…",
+        "aiPolicy": {
+            "title": "AI data policy",
+            "description": "Choose how the firm's documents may be processed by AI models.",
+            "allowed": {
+                "label": "External AI allowed",
+                "description": "Documents may be processed by external AI providers under zero-retention terms (the provider doesn't store the data or train on it)."
+            },
+            "redacted": {
+                "label": "External AI with redaction",
+                "description": "Israeli ID numbers, phone numbers, email addresses and bank/card numbers are masked before any text is sent to an external AI provider."
+            },
+            "self_hosted_only": {
+                "label": "Self-hosted model only",
+                "description": "Only the firm's self-hosted model may be used. If it isn't available, AI features are skipped and documents are stored without AI analysis."
+            }
+        }
+    },
+    "documentStatus": {
+        "aiDisabledBadge": "AI off (firm policy)",
+        "aiDisabledByPolicy": "AI processing was skipped because of your firm's AI data policy. The document was stored without AI analysis.",
+        "aiDisabledSelfHosted": "AI processing was skipped: your firm allows only its self-hosted model, and it wasn't available."
+    },
+    "connector": {
+        "title": "Net HaMishpat Connector",
+        "description": "The LexFlow Connector browser extension syncs your cases, decisions and hearings from Net HaMishpat and fills filing forms with LexFlow packages — inside your own logged-in session. Your court credentials never reach LexFlow.",
+        "disabled": "The Connector is switched off for this environment.",
+        "adapterReady": "Net HaMishpat adapter {{version}} is active.",
+        "adapterCapture": "Adapter {{version}} is being calibrated: the extension runs in capture mode only for now.",
+        "pairTitle": "Connect a browser",
+        "step1": "Install the LexFlow Connector extension in Chrome or Edge.",
+        "step2": "Create a one-time pairing code here.",
+        "step3": "Open the extension, enter this LexFlow address and the code.",
+        "createCode": "Create pairing code",
+        "codeIs": "Pairing code:",
+        "codeExpires": "valid until {{time}}",
+        "codeFailed": "Could not create a pairing code",
+        "devicesTitle": "Connected browsers",
+        "noDevices": "No browser is connected yet.",
+        "device": "Browser",
+        "lastUsed": "last active {{time}}",
+        "neverUsed": "not used yet",
+        "revoke": "Disconnect",
+        "revoked": "Browser disconnected",
+        "revokeFailed": "Could not disconnect the browser",
+        "courtCasesTitle": "Court cases",
+        "courtCasesHelp": "Court case numbers LexFlow has seen. Link each to a case and new court documents and hearings route there automatically.",
+        "noCourtCases": "No court cases yet. They appear after the first sync or court document.",
+        "linkTo": "Link {{number}} to a case",
+        "notLinked": "Not linked",
+        "linked": "Court case linked",
+        "linkFailed": "Could not link the court case"
     }
 }

@@ -96,7 +96,62 @@ class WorkflowActorType(str, enum.Enum):
     AI = "ai"
 
 
-DEFAULT_COURT_BUNDLE_MAX_CHUNK_BYTES = 25 * 1024 * 1024
+class ResponseType(str, enum.Enum):
+    """What the firm is filing in response to a court document."""
+
+    STATEMENT_OF_DEFENSE = "statement_of_defense"  # כתב הגנה
+    RESPONSE_TO_MOTION = "response_to_motion"  # תגובה לבקשה
+    EXTENSION_REQUEST = "extension_request"  # בקשה להארכת מועד
+    NOTICE_TO_COURT = "notice_to_court"  # הודעה לבית המשפט
+    OTHER = "other"
+
+
+# Hebrew document title used on the pleading and the package file names.
+RESPONSE_TYPE_TITLES = {
+    ResponseType.STATEMENT_OF_DEFENSE.value: "כתב הגנה",
+    ResponseType.RESPONSE_TO_MOTION.value: "תגובה לבקשה",
+    ResponseType.EXTENSION_REQUEST.value: "בקשה להארכת מועד",
+    ResponseType.NOTICE_TO_COURT.value: "הודעה לבית המשפט",
+    ResponseType.OTHER.value: "מסמך לבית המשפט",
+}
+
+# Structure the model must follow for each response type (Israeli civil practice).
+RESPONSE_TYPE_GUIDANCE = {
+    ResponseType.STATEMENT_OF_DEFENSE.value: (
+        "A statement of defence (כתב הגנה). Title: '# כתב הגנה'. After the header, a short section "
+        "'## חלק א – תמצית טענות ההגנה' summarising the defence in a few numbered paragraphs, then "
+        "'## חלק ב – פירוט טענות ההגנה' answering the claim point by point: for each allegation state "
+        "whether it is admitted, denied or not known to the defendant ('מוכחש', 'אינו בידיעת הנתבעת'), "
+        "then the facts and arguments. End with the relief: 'אשר על כן, מתבקש בית המשפט הנכבד לדחות את "
+        "התביעה ולחייב את התובעת בהוצאות המשפט ובשכר טרחת עורך דין.'"
+    ),
+    ResponseType.RESPONSE_TO_MOTION.value: (
+        "A response to a motion (תגובה לבקשה). Title: '# תגובת <our role> לבקשה' naming the motion. "
+        "Open with what the motion asks and our position in one paragraph, then numbered arguments, "
+        "then the requested outcome ('אשר על כן, מתבקש בית המשפט הנכבד לדחות את הבקשה ...')."
+    ),
+    ResponseType.EXTENSION_REQUEST.value: (
+        "A request for an extension of time (בקשה להארכת מועד), one page. Title: '# בקשה להארכת מועד'. "
+        "State which deadline (from the court decision, with its date) is to be extended, the requested "
+        "new date or length, the reasons in two or three numbered paragraphs, that this is the first "
+        "request unless the file says otherwise, and the other side's position as "
+        "'עמדת הצד שכנגד: ____' when unknown. End with 'אשר על כן, מתבקש בית המשפט הנכבד להורות על "
+        "הארכת המועד כמבוקש.'"
+    ),
+    ResponseType.NOTICE_TO_COURT.value: (
+        "A short notice to the court (הודעה לבית המשפט), usually one page, answering a specific "
+        "instruction in the court's decision (for example consent to mediation, an update, a date). "
+        "Title: '# הודעה מטעם <our role>'. Quote the instruction being answered with its decision date, "
+        "give the answer in two to four numbered paragraphs, and do not argue the merits."
+    ),
+    ResponseType.OTHER.value: (
+        "A court document of the kind described in the lawyer's instructions, in standard Israeli court "
+        "format with a '# <title>' line."
+    ),
+}
+
+
+DEFAULT_COURT_BUNDLE_MAX_CHUNK_BYTES = 30 * 1024 * 1024
 DEFAULT_DRAFT_EDITOR_FORMAT = "tiptap_json"
 
 DEFAULT_COURT_RESPONSE_WORKFLOW_STEPS = [

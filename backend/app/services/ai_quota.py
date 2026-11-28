@@ -57,111 +57,141 @@ async def enforce_ai_quota(
         await _enforce_monthly_drafting(db, org)
 
 
+# ── Atomic reservations (Redis) ─────────────────────────────────────────
+# Each AI call reserves capacity with INCR/INCRBY *before* calling the provider, so
+# concurrent requests can never overshoot a limit. Counters are seeded from the
+# usage table the first time a window is touched (e.g. after a Redis restart) and
+# expire with the window. If Redis is unreachable we fall back to counting rows.
+
+class _Unavailable(Exception):
+    pass
+
+
+async def _reserve(key: str, amount: int, limit: int, ttl_seconds: int, seed) -> int:
+    """Atomically add ``amount`` to ``key``; return the new total (caller compares to limit).
+    On exceeding, the reservation is released."""
+    from app.core.redis_client import kv
+
+    try:
+        store = await kv()
+        if await store.get(key) is None:
+            await store.set(key, int(await seed()), ex=ttl_seconds, nx=True)
+        total = await store.incr(key) if amount == 1 else await _incrby(store, key, amount)
+        if total > limit:
+            await _incrby(store, key, -amount)
+        return int(total)
+    except AIQuotaExceeded:
+        raise
+    except Exception as exc:  # Redis down: caller falls back to the DB count
+        raise _Unavailable(str(exc)) from exc
+
+
+async def _incrby(store, key: str, amount: int) -> int:
+    if hasattr(store, "incrby"):
+        return int(await store.incrby(key, amount))
+    # in-memory fallback store (tests / dev without Redis)
+    current = int(await store.get(key) or 0) + amount
+    ttl = await store.ttl(key)
+    await store.set(key, current, ex=ttl if ttl and ttl > 0 else None)
+    return current
+
+
+def _day_key(org_id: int, name: str) -> str:
+    return f"aiq:{org_id}:{name}:{datetime.utcnow():%Y%m%d}"
+
+
+def _month_key(org_id: int, name: str) -> str:
+    return f"aiq:{org_id}:{name}:{datetime.utcnow():%Y%m}"
+
+
+def _next_utc_midnight() -> datetime:
+    now = datetime.utcnow()
+    return datetime(now.year, now.month, now.day) + timedelta(days=1)
+
+
 async def _enforce_daily_calls(db: AsyncSession, org: Organization) -> None:
     limit = _effective_limit(org.ai_daily_call_limit, DEFAULT_DAILY_CALL_LIMIT)
     if limit is None:
         return
-
-    since = datetime.utcnow() - timedelta(days=1)
-    used = await _count_events(db, org.id, AIUsageEvent.created_at >= since)
-    projected = used + 1
-    reset_at = since + timedelta(days=1)
-    await _notify_if_needed(
-        org.id,
-        limit_name="daily_ai_calls",
-        used=projected,
-        limit=limit,
-        reset_at=reset_at,
-        window_start=since,
-    )
-    if used >= limit:
-        raise AIQuotaExceeded(
-            AIQuotaStatus(
-                limit_name="daily_ai_calls",
-                used=used,
-                limit=limit,
-                reset_at=reset_at,
-            )
+    day_start = datetime(*datetime.utcnow().timetuple()[:3])
+    reset_at = _next_utc_midnight()
+    try:
+        used = await _reserve(
+            _day_key(org.id, "calls"), 1, limit, 2 * 86400,
+            lambda: _count_events(db, org.id, AIUsageEvent.created_at >= day_start),
         )
+    except _Unavailable:
+        used = await _count_events(db, org.id, AIUsageEvent.created_at >= day_start) + 1
+    await _notify_if_needed(org.id, limit_name="daily_ai_calls", used=used, limit=limit, reset_at=reset_at, window_start=day_start)
+    if used > limit:
+        raise AIQuotaExceeded(AIQuotaStatus(limit_name="daily_ai_calls", used=used - 1, limit=limit, reset_at=reset_at))
 
 
 async def _enforce_monthly_drafting(db: AsyncSession, org: Organization) -> None:
     limit = _effective_limit(org.ai_monthly_drafting_limit, DEFAULT_MONTHLY_DRAFTING_LIMIT)
     if limit is None:
         return
-
     month_start = _utc_month_start()
-    used = await _count_events(
-        db,
-        org.id,
-        AIUsageEvent.created_at >= month_start,
-        AIUsageEvent.task_type.like("drafting.%"),
-    )
-    projected = used + 1
     reset_at = _next_month_start(month_start)
-    await _notify_if_needed(
-        org.id,
-        limit_name="monthly_drafting_calls",
-        used=projected,
-        limit=limit,
-        reset_at=reset_at,
-        window_start=month_start,
-    )
-    if used >= limit:
-        raise AIQuotaExceeded(
-            AIQuotaStatus(
-                limit_name="monthly_drafting_calls",
-                used=used,
-                limit=limit,
-                reset_at=reset_at,
-            )
-        )
+
+    def seed():
+        return _count_events(db, org.id, AIUsageEvent.created_at >= month_start, AIUsageEvent.task_type.like("drafting.%"))
+
+    try:
+        used = await _reserve(_month_key(org.id, "drafting"), 1, limit, 32 * 86400, seed)
+    except _Unavailable:
+        used = await seed() + 1
+    await _notify_if_needed(org.id, limit_name="monthly_drafting_calls", used=used, limit=limit, reset_at=reset_at, window_start=month_start)
+    if used > limit:
+        raise AIQuotaExceeded(AIQuotaStatus(limit_name="monthly_drafting_calls", used=used - 1, limit=limit, reset_at=reset_at))
 
 
-async def _enforce_monthly_tokens(
-    db: AsyncSession,
-    org: Organization,
-    input_chars: Optional[int],
-) -> None:
-    limit = _effective_limit(org.ai_monthly_token_limit, None)
-    if limit is None:
-        return
-
-    month_start = _utc_month_start()
-    current_tokens = int(
+async def _monthly_tokens_from_db(db: AsyncSession, org_id: int, month_start: datetime) -> int:
+    return int(
         (
             await db.execute(
                 select(
                     func.coalesce(func.sum(AIUsageEvent.estimated_input_tokens), 0)
                     + func.coalesce(func.sum(AIUsageEvent.estimated_output_tokens), 0)
-                ).where(
-                    AIUsageEvent.organization_id == org.id,
-                    AIUsageEvent.created_at >= month_start,
-                )
+                ).where(AIUsageEvent.organization_id == org_id, AIUsageEvent.created_at >= month_start)
             )
         ).scalar()
         or 0
     )
-    requested_tokens = estimate_tokens(input_chars) or 0
-    projected = current_tokens + requested_tokens
+
+
+async def _enforce_monthly_tokens(db: AsyncSession, org: Organization, input_chars: Optional[int]) -> None:
+    limit = _effective_limit(org.ai_monthly_token_limit, None)
+    if limit is None:
+        return
+    month_start = _utc_month_start()
     reset_at = _next_month_start(month_start)
-    await _notify_if_needed(
-        org.id,
-        limit_name="monthly_ai_tokens",
-        used=projected,
-        limit=limit,
-        reset_at=reset_at,
-        window_start=month_start,
-    )
-    if projected > limit:
-        raise AIQuotaExceeded(
-            AIQuotaStatus(
-                limit_name="monthly_ai_tokens",
-                used=projected,
-                limit=limit,
-                reset_at=reset_at,
-            )
+    requested = max(1, estimate_tokens(input_chars) or 0)
+    try:
+        projected = await _reserve(
+            _month_key(org.id, "tokens"), requested, limit, 32 * 86400,
+            lambda: _monthly_tokens_from_db(db, org.id, month_start),
         )
+    except _Unavailable:
+        projected = await _monthly_tokens_from_db(db, org.id, month_start) + requested
+    await _notify_if_needed(org.id, limit_name="monthly_ai_tokens", used=projected, limit=limit, reset_at=reset_at, window_start=month_start)
+    if projected > limit:
+        raise AIQuotaExceeded(AIQuotaStatus(limit_name="monthly_ai_tokens", used=projected, limit=limit, reset_at=reset_at))
+
+
+async def record_output_tokens(organization_id: Optional[int], output_tokens: Optional[int]) -> None:
+    """Add generated tokens to the month's counter after a call completes."""
+    if not organization_id or not output_tokens:
+        return
+    from app.core.redis_client import kv
+
+    try:
+        store = await kv()
+        key = _month_key(organization_id, "tokens")
+        if await store.get(key) is not None:
+            await _incrby(store, key, int(output_tokens))
+    except Exception:
+        pass
 
 
 async def _notify_if_needed(

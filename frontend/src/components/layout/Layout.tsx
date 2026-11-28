@@ -1,22 +1,59 @@
-import { Outlet } from 'react-router-dom';
+import { Suspense, useCallback, useEffect, useState } from 'react';
+import { Outlet, useLocation } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
-import { useTranslation } from 'react-i18next';
+import { ErrorBoundary } from '../ErrorBoundary';
+import { PageLoader } from '../PageLoader';
+import { LegalFooterLinks } from '../LegalFooterLinks';
+
+/** Shared state for the collapsible (below `lg`) sidebar drawer. */
+export function useSidebarDrawer() {
+  const location = useLocation();
+  const [open, setOpen] = useState(false);
+  useEffect(() => setOpen(false), [location.pathname]);
+  const openDrawer = useCallback(() => setOpen(true), []);
+  const closeDrawer = useCallback(() => setOpen(false), []);
+  return { open, openDrawer, closeDrawer };
+}
+
+export function SkipToContent() {
+  const { t } = useTranslation();
+  return (
+    <a
+      href="#main-content"
+      className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:start-2 focus:z-[60] focus:rounded-lg focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-slate-900 focus:shadow-lg"
+    >
+      {t('nav.skipToContent')}
+    </a>
+  );
+}
 
 export function Layout() {
   const { i18n } = useTranslation();
+  const location = useLocation();
   const isRTL = i18n.language === 'he';
+  const { open, openDrawer, closeDrawer } = useSidebarDrawer();
 
   return (
     <div className="min-h-screen bg-slate-50 flex" dir={isRTL ? 'rtl' : 'ltr'} lang={i18n.language}>
-      <Sidebar />
-      <div className="flex-1 flex flex-col min-h-screen ps-60">
-        <Header />
-        <main className="flex-1 px-8 py-6 overflow-y-auto">
+      <SkipToContent />
+      <Sidebar open={open} onClose={closeDrawer} />
+      <div className="flex-1 flex flex-col min-h-screen min-w-0 lg:ps-60">
+        <Header onMenuClick={openDrawer} />
+        <main id="main-content" tabIndex={-1} className="flex-1 px-4 sm:px-6 lg:px-8 py-6 overflow-y-auto focus:outline-none">
           <div className="max-w-7xl mx-auto w-full">
-            <Outlet />
+            {/* Per-route boundary: resets on navigation. */}
+            <ErrorBoundary key={location.pathname} variant="route">
+              <Suspense fallback={<PageLoader />}>
+                <Outlet />
+              </Suspense>
+            </ErrorBoundary>
           </div>
         </main>
+        <footer className="px-4 sm:px-6 lg:px-8 py-3 border-t border-slate-200 bg-white">
+          <LegalFooterLinks />
+        </footer>
       </div>
     </div>
   );

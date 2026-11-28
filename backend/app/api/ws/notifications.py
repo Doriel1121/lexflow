@@ -20,7 +20,7 @@ from typing import Dict
 
 import redis.asyncio as aioredis
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
-from sqlalchemy import func, select
+from sqlalchemy import select
 from starlette.websockets import WebSocketState
 
 from app.core.config import settings
@@ -57,21 +57,48 @@ async def publish_notification(user_id: int, message: dict) -> None:
         logger.warning("[Redis Pub] Failed to publish to user %s: %s", user_id, e)
 
 
-def publish_notification_sync(user_id: int, message: dict) -> None:
-    """Synchronous wrapper for publishing from Celery tasks.
-    Creates a one-shot event loop to publish.
-    """
-    import redis as sync_redis
+_sync_redis = None
 
+
+def _get_sync_redis():
+    """Process-wide sync Redis client (connection pool) for Celery/threads publishers."""
+    global _sync_redis
+    if _sync_redis is None:
+        import redis as sync_redis
+
+        _sync_redis = sync_redis.from_url(
+            settings.REDIS_URL, decode_responses=True, socket_connect_timeout=2, socket_timeout=2
+        )
+    return _sync_redis
+
+
+def publish_notification_sync(user_id: int, message: dict) -> None:
+    """Synchronous publish (Celery tasks). Reuses one pooled client per process."""
     try:
-        redis_url = settings.REDIS_URL
-        r = sync_redis.from_url(redis_url, decode_responses=True)
-        channel = f"notifications:{user_id}"
-        r.publish(channel, json.dumps(message, default=str))
-        r.close()
-        logger.debug("[Redis Pub Sync] Published to %s", channel)
+        _get_sync_redis().publish(f"notifications:{user_id}", json.dumps(message, default=str))
     except Exception as e:
-        logger.warning("[Redis Pub Sync] Failed to publish to user %s: %s", user_id, e)
+        logger.warning("[Redis Pub Sync] Failed to publish to user %s: %s", user_id, type(e).__name__)
+
+
+def org_channel(organization_id: int) -> str:
+    return f"org_events:{organization_id}"
+
+
+def publish_org_event_sync(organization_id: int, message: dict) -> None:
+    """Publish one ephemeral event to every connected member of an organization
+    (e.g. document processing progress) without writing a row per user."""
+    try:
+        _get_sync_redis().publish(org_channel(organization_id), json.dumps(message, default=str))
+    except Exception as e:
+        logger.warning("[Redis Pub Sync] Failed to publish org event %s: %s", organization_id, type(e).__name__)
+
+
+async def publish_org_event(organization_id: int, message: dict) -> None:
+    try:
+        r = await get_redis()
+        await r.publish(org_channel(organization_id), json.dumps(message, default=str))
+    except Exception as e:
+        logger.warning("[Redis Pub] Failed to publish org event %s: %s", organization_id, type(e).__name__)
 
 
 # ── Connection Manager ────────────────────────────────────────────────────
@@ -98,11 +125,7 @@ class NotificationConnectionManager:
         if user_id not in self.active_connections:
             self.active_connections[user_id] = []
         self.active_connections[user_id].append(websocket)
-        logger.info(
-            "[WS] User %s connected (%d total). Active users: %s",
-            user_id, len(self.active_connections[user_id]),
-            list(self.active_connections.keys()),
-        )
+        logger.info("[WS] User %s connected (%d on this process)", user_id, len(self.active_connections[user_id]))
         return True
 
     def disconnect(self, websocket: WebSocket, user_id: int):
@@ -152,23 +175,15 @@ notification_manager = NotificationConnectionManager()
 # ── Helpers ───────────────────────────────────────────────────────────────
 
 
-async def _get_latest_notification_id(user_id: int) -> int:
-    async with AsyncSessionLocal() as db:
-        result = await db.execute(
-            select(func.max(Notification.id)).where(Notification.user_id == user_id)
-        )
-        latest = result.scalar_one_or_none()
-        return int(latest or 0)
-
-
-async def _get_new_notifications(user_id: int, after_id: int) -> list[Notification]:
+async def _get_recent_unread(user_id: int, limit: int = 50) -> list[Notification]:
     async with AsyncSessionLocal() as db:
         result = await db.execute(
             select(Notification)
-            .where(Notification.user_id == user_id, Notification.id > after_id)
-            .order_by(Notification.id.asc())
+            .where(Notification.user_id == user_id, Notification.read.is_(False))
+            .order_by(Notification.id.desc())
+            .limit(limit)
         )
-        return list(result.scalars().all())
+        return list(reversed(result.scalars().all()))
 
 
 def _notification_to_ws_message(notification: Notification) -> dict:
@@ -184,17 +199,23 @@ def _notification_to_ws_message(notification: Notification) -> dict:
     return payload
 
 
-async def get_token_user_id(token: str) -> int | None:
-    try:
-        from app.core.security import decode_access_token
+async def _authenticate_ticket(ticket: str) -> tuple[int, int | None] | None:
+    """Validate a short-lived WS ticket (see POST /v1/ws/ticket) and the user's status."""
+    from app.core.security import TokenError, decode_token
+    from app.db.models.user import User
 
-        payload = decode_access_token(token)
-        if payload is None:
-            return None
-        return payload.get("user_id")
-    except Exception as e:
-        logger.error("[Token Auth] Failed to decode token: %s", e)
+    try:
+        payload = decode_token(ticket, "ws")
+    except TokenError:
         return None
+    user_id = payload.get("user_id")
+    if not user_id:
+        return None
+    async with AsyncSessionLocal() as db:
+        user = await db.get(User, int(user_id))
+    if not user or not user.is_active:
+        return None
+    return user.id, user.organization_id
 
 
 # ── WebSocket endpoint ────────────────────────────────────────────────────
@@ -202,36 +223,36 @@ async def get_token_user_id(token: str) -> int | None:
 HEARTBEAT_INTERVAL = 30  # seconds
 
 
-@router.websocket("/{token}")
-async def websocket_notification_endpoint(websocket: WebSocket, token: str):
-    user_id = await get_token_user_id(token)
-    if not user_id:
-        logger.warning("[WS] Rejecting connection — invalid token")
-        await websocket.close(code=1008)
+@router.websocket("/{ticket}")
+async def websocket_notification_endpoint(websocket: WebSocket, ticket: str):
+    auth = await _authenticate_ticket(ticket)
+    if not auth:
+        logger.warning("[WS] Rejecting connection — invalid or expired ticket")
+        await websocket.close(code=4401)
         return
+    user_id, org_id = auth
 
     connected = await notification_manager.connect(websocket, user_id)
     if not connected:
         return  # limit exceeded, already closed
 
-    # ── ONE-TIME catch-up from DB ─────────────────────────────────────
-    last_seen_id = await _get_latest_notification_id(user_id)
+    # ── ONE-TIME catch-up: most recent unread notifications only ──────
     try:
-        missed = await _get_new_notifications(user_id, 0)
-        for n in missed[-50:]:  # cap catch-up to last 50
+        for n in await _get_recent_unread(user_id):
             await websocket.send_json(_notification_to_ws_message(n))
-            last_seen_id = max(last_seen_id, n.id)
     except Exception as e:
-        logger.warning("[WS] Catch-up failed for user %s: %s", user_id, e)
+        logger.warning("[WS] Catch-up failed for user %s: %s", user_id, type(e).__name__)
 
     # ── Subscribe to Redis pub/sub channel ────────────────────────────
     pubsub = None
     try:
         r = await get_redis()
         pubsub = r.pubsub()
-        channel = f"notifications:{user_id}"
-        await pubsub.subscribe(channel)
-        logger.info("[WS] User %s subscribed to Redis channel %s", user_id, channel)
+        channels = [f"notifications:{user_id}"]
+        if org_id:
+            channels.append(org_channel(org_id))
+        await pubsub.subscribe(*channels)
+        logger.info("[WS] User %s subscribed to %d channel(s)", user_id, len(channels))
 
         async def _redis_reader():
             while True:
@@ -283,11 +304,8 @@ async def websocket_notification_endpoint(websocket: WebSocket, token: str):
         notification_manager.disconnect(websocket, user_id)
         if pubsub:
             try:
-                await pubsub.unsubscribe(f"notifications:{user_id}")
+                await pubsub.unsubscribe()
                 await pubsub.close()
             except Exception:
                 pass
-        logger.info(
-            "[WS] User %s cleaned up. Active: %s",
-            user_id, list(notification_manager.active_connections.keys()),
-        )
+        logger.debug("[WS] User %s cleaned up", user_id)

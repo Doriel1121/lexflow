@@ -18,11 +18,12 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 import { adminService, UserStats, AuditLogEntry } from '../../../services/adminService';
 import { cn } from '../../../lib/utils';
 
+// Keyed by the API role value (UserRole enum), not the translated label.
 const ROLE_COLORS: Record<string, string> = {
-  'Org Admin':  'bg-indigo-100 text-indigo-700',
-  'Lawyer':     'bg-blue-100 text-blue-700',
-  'Assistant':  'bg-emerald-100 text-emerald-700',
-  'Viewer':     'bg-slate-100 text-slate-600',
+  org_admin:  'bg-indigo-100 text-indigo-700',
+  lawyer:     'bg-blue-100 text-blue-700',
+  assistant:  'bg-emerald-100 text-emerald-700',
+  viewer:     'bg-slate-100 text-slate-600',
 };
 
 function StatCard({ label, value, icon: Icon, color }: {
@@ -77,12 +78,13 @@ export default function AdminUsers() {
     return (
       <div className="p-8 text-center text-red-500 font-medium">
         {error ?? t('adminUsers.error', { defaultValue: 'An error occurred.' })}{' '}
-        <button onClick={load} className="underline ml-2">{t('adminUsers.retry', { defaultValue: 'Retry' })}</button>
+        <button onClick={load} className="underline ms-2">{t('adminUsers.retry', { defaultValue: 'Retry' })}</button>
       </div>
     );
   }
 
   const roleChartData = Object.entries(userStats.users_by_role).map(([role, count]) => ({
+    role,
     name: t(`roles.${role}`, { defaultValue: role.replace('_', ' ').replace(/\b\w/g, c => c.toUpperCase()) }),
     count,
   }));
@@ -121,12 +123,12 @@ export default function AdminUsers() {
         <h2 className="text-lg font-semibold text-slate-800 mb-1">{t('adminUsers.roleDistribution', { defaultValue: 'Role Distribution' })}</h2>
         <p className="text-sm text-slate-500 mb-5">{t('adminUsers.roleDesc', { defaultValue: 'System-wide user count per role type' })}</p>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-6">
-          {roleChartData.map(({ name, count }) => (
+          {roleChartData.map(({ role, name, count }) => (
             <div
-              key={name}
+              key={role}
               className={cn(
                 'text-center p-4 rounded-lg border',
-                ROLE_COLORS[name] ?? 'bg-slate-50 text-slate-600 border-slate-200',
+                ROLE_COLORS[role.toLowerCase()] ?? 'bg-slate-50 text-slate-600 border-slate-200',
               )}
             >
               <div className="text-2xl font-bold tabular-nums">{count.toLocaleString()}</div>
@@ -189,7 +191,7 @@ export default function AdminUsers() {
                   <td className="px-6 py-3">
                     {log.http_method && (
                       <span className={cn(
-                        'text-[10px] font-bold px-1.5 py-0.5 rounded uppercase',
+                        'text-xs font-bold px-1.5 py-0.5 rounded uppercase',
                         log.http_method === 'GET'    ? 'bg-sky-100 text-sky-700' :
                         log.http_method === 'POST'   ? 'bg-emerald-100 text-emerald-700' :
                         log.http_method === 'DELETE' ? 'bg-red-100 text-red-700' :

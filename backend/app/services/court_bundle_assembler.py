@@ -1,264 +1,146 @@
+"""Court filing package assembly for נט המשפט.
+
+The package is what the lawyer uploads: the approved pleading, then — when there are
+exhibits — the exhibit index required by Regulation 15 (number, description, page) and
+each exhibit behind its own cover sheet ("נספח 3"), all on A4 with consecutive page
+numbers. Net HaMishpat accepts PDF only and caps each file (`NET_HAMISHPAT_MAX_FILE_MB`),
+so the package is split into volumes under the cap, at exhibit boundaries where possible,
+named "<title> - חלק 1 מתוך 2.pdf".
+
+Exhibits are only the documents the lawyer chose, in their order (workflow metadata
+"exhibits"). One that cannot be used (encrypted, unsupported format, missing) fails the
+assembly with a reason instead of being silently dropped — dropping it would renumber
+every exhibit after it and break the pleading's references.
+"""
+from __future__ import annotations
+
 import logging
+import os
 import re
 from datetime import datetime
-from io import BytesIO
 from typing import Any, Dict, List, Optional, Tuple
-from pathlib import Path
 
-import fitz  # PyMuPDF
-from reportlab.lib.pagesizes import letter
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
-from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-from reportlab.lib import colors
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.legal_workflow_constants import (
+    RESPONSE_TYPE_TITLES,
     CourtBundleStatus,
-    WorkflowStatus,
-    WorkflowStepStatus,
     LegalArtifactType,
+    ResponseType,
+    WorkflowStatus,
+    WorkflowStepKey,
+    WorkflowStepStatus,
 )
-from app.db.models.legal_workflow import (
-    CourtBundle,
-    CourtBundleItem,
-    LegalWorkflow,
-    LegalWorkflowStep,
-    LegalDraft,
-)
-from app.db.models.document import Document as DBDocument
-from app.db.models.case import Case as DBCase
-from app.services.storage import storage_service
 from app.crud.legal_workflow import legal_workflow_crud
+from app.db.models.document import Document as DBDocument
+from app.db.models.legal_workflow import CourtBundle, CourtBundleItem, LegalDraft, LegalWorkflow
 from app.schemas.legal_workflow import LegalArtifactCreate
+from app.services import legal_pdf, pdf_tools
+from app.services.storage import storage_service
 from app.services.workflow_engine import workflow_engine
 
 logger = logging.getLogger(__name__)
 
-
-def render_html_to_pdf(html_content: str) -> bytes:
-    """
-    Renders TipTap-generated HTML content to a clean, professional PDF using ReportLab.
-    """
-    buffer = BytesIO()
-    doc = SimpleDocTemplate(
-        buffer,
-        pagesize=letter,
-        rightMargin=54,
-        leftMargin=54,
-        topMargin=54,
-        bottomMargin=54
-    )
-    styles = getSampleStyleSheet()
-    
-    # Custom styles tailored for legal response drafting
-    style_normal = ParagraphStyle(
-        'DraftNormal',
-        parent=styles['Normal'],
-        fontName='Helvetica',
-        fontSize=10.5,
-        leading=15,
-        spaceAfter=8,
-        textColor=colors.HexColor('#1e293b')  # Slate 800
-    )
-    style_h1 = ParagraphStyle(
-        'DraftH1',
-        parent=styles['Heading1'],
-        fontName='Helvetica-Bold',
-        fontSize=18,
-        leading=22,
-        spaceBefore=14,
-        spaceAfter=10,
-        keepWithNext=True,
-        textColor=colors.HexColor('#0f172a')  # Slate 900
-    )
-    style_h2 = ParagraphStyle(
-        'DraftH2',
-        parent=styles['Heading2'],
-        fontName='Helvetica-Bold',
-        fontSize=13.5,
-        leading=18,
-        spaceBefore=12,
-        spaceAfter=8,
-        keepWithNext=True,
-        textColor=colors.HexColor('#1e293b')  # Slate 800
-    )
-    style_blockquote = ParagraphStyle(
-        'DraftBlockquote',
-        parent=styles['Normal'],
-        fontName='Helvetica-Oblique',
-        fontSize=10,
-        leading=14.5,
-        leftIndent=24,
-        rightIndent=24,
-        spaceBefore=6,
-        spaceAfter=10,
-        textColor=colors.HexColor('#475569')  # Slate 600
-    )
-
-    # Clean TipTap formatting tags to reportlab compatibility
-    html_content = html_content.replace('<strong>', '<b>').replace('</strong>', '</b>')
-    html_content = html_content.replace('<em>', '<i>').replace('</em>', '</i>')
-    html_content = html_content.replace('<br>', '<br/>').replace('<br >', '<br/>')
-
-    flowables = []
-    
-    # Simple regex-based block tag splitter
-    pattern = re.compile(r'<(?P<tag>p|h1|h2|h3|blockquote|li)[^>]*>(?P<content>.*?)</(?P=tag)>', re.DOTALL)
-    blocks = pattern.findall(html_content)
-
-    if not blocks:
-        # Fallback to lines if HTML contains no standard block tags
-        for line in html_content.split('\n'):
-            line_str = line.strip()
-            if line_str:
-                flowables.append(Paragraph(line_str, style_normal))
-                flowables.append(Spacer(1, 6))
-    else:
-        for tag, content in blocks:
-            content = content.strip()
-            if not content:
-                continue
-                
-            if tag == 'h1':
-                flowables.append(Paragraph(content, style_h1))
-                flowables.append(Spacer(1, 8))
-            elif tag in ('h2', 'h3'):
-                flowables.append(Paragraph(content, style_h2))
-                flowables.append(Spacer(1, 6))
-            elif tag == 'blockquote':
-                flowables.append(Paragraph(content, style_blockquote))
-                flowables.append(Spacer(1, 6))
-            elif tag == 'li':
-                flowables.append(Paragraph(f"&bull; {content}", style_normal))
-                flowables.append(Spacer(1, 4))
-            else:  # 'p'
-                flowables.append(Paragraph(content, style_normal))
-                flowables.append(Spacer(1, 6))
-
-    if not flowables:
-        flowables.append(Paragraph("Empty draft content.", style_normal))
-
-    doc.build(flowables)
-    pdf_bytes = buffer.getvalue()
-    buffer.close()
-    return pdf_bytes
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".tif", ".tiff"}
 
 
-def generate_toc_pdf(items: List[Dict[str, Any]]) -> bytes:
-    """
-    Generates a formal, professional Table of Contents page using ReportLab.
-    """
-    buffer = BytesIO()
-    doc = SimpleDocTemplate(
-        buffer,
-        pagesize=letter,
-        rightMargin=54,
-        leftMargin=54,
-        topMargin=54,
-        bottomMargin=54
-    )
-    styles = getSampleStyleSheet()
-    
-    style_title = ParagraphStyle(
-        'TOCTitle',
-        parent=styles['Heading1'],
-        fontName='Helvetica-Bold',
-        fontSize=20,
-        leading=24,
-        alignment=1,  # Center
-        spaceAfter=15,
-        textColor=colors.HexColor('#0f172a')
-    )
-    style_subtitle = ParagraphStyle(
-        'TOCSub',
-        parent=styles['Normal'],
-        fontName='Helvetica-Bold',
-        fontSize=12,
-        leading=16,
-        alignment=1,  # Center
-        spaceAfter=25,
-        textColor=colors.HexColor('#475569')
-    )
-    style_header = ParagraphStyle(
-        'TOCHeader',
-        parent=styles['Normal'],
-        fontName='Helvetica-Bold',
-        fontSize=10,
-        leading=14,
-        textColor=colors.HexColor('#0f172a')
-    )
-    style_item_label = ParagraphStyle(
-        'TOCItemLabel',
-        parent=styles['Normal'],
-        fontName='Helvetica',
-        fontSize=10,
-        leading=15,
-        textColor=colors.HexColor('#1e293b')
-    )
-    style_item_page = ParagraphStyle(
-        'TOCItemPage',
-        parent=styles['Normal'],
-        fontName='Helvetica-Bold',
-        fontSize=10,
-        leading=15,
-        alignment=2,  # Right
-        textColor=colors.HexColor('#1e293b')
-    )
-    
-    flowables = [
-        Paragraph("COURT SUBMISSION BUNDLE", style_title),
-        Paragraph("TABLE OF CONTENTS", style_subtitle),
-        Spacer(1, 10)
-    ]
-    
-    # Table header
-    table_data = [
-        [
-            Paragraph("<b>Document Description</b>", style_header),
-            Paragraph("<b>Page Range</b>", ParagraphStyle('TOCR', parent=style_header, alignment=2))
-        ]
-    ]
-    
-    for item in items:
-        label = item["label"]
-        page_start = item["page_start"]
-        page_end = item["page_end"]
-        page_range_str = f"{page_start} &ndash; {page_end}" if page_start != page_end else f"{page_start}"
-        table_data.append([
-            Paragraph(label, style_item_label),
-            Paragraph(page_range_str, style_item_page)
-        ])
-        
-    t = Table(table_data, colWidths=[380, 120])
-    t.setStyle(TableStyle([
-        ('LINEBELOW', (0, 0), (-1, 0), 1.2, colors.HexColor('#0f172a')),
-        ('BOTTOMPADDING', (0, 0), (-1, 0), 6),
-        ('TOPPADDING', (0, 1), (-1, -1), 6),
-        ('BOTTOMPADDING', (0, 1), (-1, -1), 6),
-        ('LINEBELOW', (0, 1), (-1, -1), 0.5, colors.HexColor('#e2e8f0')),
-    ]))
-    flowables.append(t)
-    
-    doc.build(flowables)
-    pdf_bytes = buffer.getvalue()
-    buffer.close()
-    return pdf_bytes
+class ExhibitError(ValueError):
+    """An exhibit the lawyer chose cannot go into the package."""
+
+
+def max_volume_bytes(bundle: Optional[CourtBundle] = None) -> int:
+    from app.core.config import settings
+
+    cap = max(1, int(settings.NET_HAMISHPAT_MAX_FILE_MB or 30)) * 1024 * 1024
+    chosen = getattr(bundle, "max_chunk_bytes", None) if bundle is not None else None
+    return min(chosen, cap) if chosen else cap
+
+
+def safe_filename(name: str, limit: int = 120) -> str:
+    """A file name Net HaMishpat and every OS accept: gershayim instead of quotes, no path
+    or reserved characters."""
+    name = (name or "").replace('"', "״").replace("'", "׳")
+    name = re.sub(r'[\\/:*?<>|\x00-\x1f]+', "-", name)
+    name = re.sub(r"\s+", " ", name).strip(" .-")
+    return name[:limit] or "מסמך"
+
+
+def document_title(workflow: LegalWorkflow) -> str:
+    response_type = (workflow.metadata_json or {}).get("response_type") or ResponseType.OTHER.value
+    return RESPONSE_TYPE_TITLES.get(response_type, RESPONSE_TYPE_TITLES[ResponseType.OTHER.value])
+
+
+def package_base_name(workflow: LegalWorkflow) -> str:
+    case_number = (workflow.metadata_json or {}).get("case_number") or ""
+    title = document_title(workflow)
+    return safe_filename(f"{title} - {case_number}" if case_number else title)
+
+
+async def load_exhibit_pdf(doc: DBDocument) -> Tuple[bytes, Dict[str, Any]]:
+    """The exhibit as PDF bytes, plus flags for the checklist (scanned / converted)."""
+    from app.services.storage import cleanup_temp_path, resolve_document_key
+
+    key = resolve_document_key(doc)
+    if not key:
+        raise ExhibitError("הקובץ המקורי אינו זמין")
+    ext = os.path.splitext(doc.filename or "")[1].lower()
+    local_path = None
+    try:
+        local_path = await storage_service.download_to_temp(key)
+        with open(local_path, "rb") as fh:
+            data = fh.read()
+        if pdf_tools.is_pdf(data):
+            if legal_pdf.is_encrypted(data):
+                raise ExhibitError("קובץ PDF מוגן בסיסמה — נט המשפט דוחה קבצים כאלה")
+            return data, {"scanned": not legal_pdf.has_text_layer(data)}
+        if ext in IMAGE_EXTENSIONS:
+            return legal_pdf.image_to_pdf(data), {"converted": "image", "scanned": True}
+        if ext == ".docx":
+            text = doc.content or ""
+            if not text.strip():
+                from pathlib import Path
+
+                from app.services.ocr import OCRService
+
+                text = OCRService()._read_docx(Path(local_path))
+            title = os.path.splitext(doc.filename or "")[0]
+            return legal_pdf.render_text_document(title, text), {"converted": "word"}
+        if ext == ".txt":
+            text = data.decode("utf-8", errors="replace")
+            return legal_pdf.render_text_document(os.path.splitext(doc.filename or "")[0], text), {"converted": "text"}
+        raise ExhibitError(f"סוג קובץ שאינו נתמך ({ext or 'לא ידוע'}) — יש להמיר ל-PDF")
+    except ExhibitError:
+        raise
+    except Exception as exc:
+        raise ExhibitError(f"לא ניתן לקרוא את הקובץ ({type(exc).__name__})") from exc
+    finally:
+        cleanup_temp_path(local_path)
+
+
+def plan_volumes(unit_ranges: List[Tuple[int, int]], unit_sizes: List[int], cap: int) -> List[Tuple[int, int]]:
+    """Group consecutive units (pleading+index, then each exhibit with its cover) into
+    volumes whose estimated size stays under the cap. Returns page ranges (inclusive)."""
+    volumes: List[Tuple[int, int]] = []
+    start: Optional[int] = None
+    end = -1
+    running = 0
+    for (u_start, u_end), size in zip(unit_ranges, unit_sizes):
+        if start is not None and running + size > cap * 0.95:
+            volumes.append((start, end))
+            start, running = None, 0
+        if start is None:
+            start = u_start
+        end = u_end
+        running += size
+    if start is not None:
+        volumes.append((start, end))
+    return volumes
 
 
 class CourtBundleAssembler:
     async def assemble_bundle(self, db: AsyncSession, workflow_id: int, organization_id: int) -> CourtBundle:
-        """
-        Runs the complete court bundle assembly workflow stage synchronously (called inside worker).
-        1. Compiles draft HTML to PDF.
-        2. Resolves and compiles case attachments.
-        3. Generates a Table of Contents.
-        4. Merges all pages, stamps page numbers.
-        5. Validates size, chunks into smaller PDF volumes if limit is exceeded.
-        6. Persists artifacts, generates bundle items, sets status to READY/FAILED.
-        """
-        # Load workflow with steps, drafts, bundles and bundle items
         result = await db.execute(
             select(LegalWorkflow)
             .options(
@@ -266,31 +148,30 @@ class CourtBundleAssembler:
                 selectinload(LegalWorkflow.drafts),
                 selectinload(LegalWorkflow.bundles).selectinload(CourtBundle.items),
             )
-            .where(
-                LegalWorkflow.id == workflow_id,
-                LegalWorkflow.organization_id == organization_id,
-            )
+            .where(LegalWorkflow.id == workflow_id, LegalWorkflow.organization_id == organization_id)
         )
         workflow = result.scalars().first()
         if not workflow:
             raise ValueError(f"Workflow {workflow_id} not found or not accessible")
 
-        # Find the active bundle record
-        bundle = next((b for b in workflow.bundles if b.status in (CourtBundleStatus.PENDING.value, CourtBundleStatus.ASSEMBLING.value, CourtBundleStatus.FAILED.value)), None)
+        bundle = next(
+            (
+                b for b in sorted(workflow.bundles, key=lambda b: b.created_at or datetime.min, reverse=True)
+                if b.status in (CourtBundleStatus.PENDING.value, CourtBundleStatus.ASSEMBLING.value,
+                                CourtBundleStatus.FAILED.value)
+            ),
+            None,
+        )
         if not bundle:
-            # Query for the latest bundle
-            bundle_result = await db.execute(
-                select(CourtBundle)
-                .options(selectinload(CourtBundle.items))
-                .where(
-                    CourtBundle.workflow_id == workflow_id,
-                    CourtBundle.organization_id == organization_id,
+            bundle = (
+                await db.execute(
+                    select(CourtBundle)
+                    .options(selectinload(CourtBundle.items))
+                    .where(CourtBundle.workflow_id == workflow_id, CourtBundle.organization_id == organization_id)
+                    .order_by(CourtBundle.created_at.desc())
+                    .limit(1)
                 )
-                .order_by(CourtBundle.created_at.desc())
-                .limit(1)
-            )
-            bundle = bundle_result.scalars().first()
-            
+            ).scalars().first()
         if not bundle:
             raise ValueError(f"No court bundle found for workflow {workflow_id}")
 
@@ -298,356 +179,216 @@ class CourtBundleAssembler:
         workflow.status = WorkflowStatus.ASSEMBLING_BUNDLE.value
         await db.commit()
 
-        temp_files_to_clean: List[Path] = []
-        open_docs: List[fitz.Document] = []
-
         try:
-            # Resolve the approved draft
-            draft_id = bundle.approved_draft_id
-            draft = next((d for d in workflow.drafts if d.id == draft_id), None)
+            draft = next((d for d in workflow.drafts if d.id == bundle.approved_draft_id), None)
             if not draft:
-                # Eager load draft
-                draft_res = await db.execute(select(LegalDraft).where(LegalDraft.id == draft_id))
-                draft = draft_res.scalars().first()
+                draft = (
+                    await db.execute(select(LegalDraft).where(LegalDraft.id == bundle.approved_draft_id))
+                ).scalars().first()
             if not draft:
-                raise ValueError(f"Approved draft {draft_id} not found")
+                raise ValueError(f"Approved draft {bundle.approved_draft_id} not found")
 
-            # 1. Render draft HTML to PDF
-            html_snapshot = draft.html_snapshot or f"<p>{draft.content_text or ''}</p>"
-            draft_pdf_bytes = render_html_to_pdf(html_snapshot)
-            draft_doc = fitz.open("pdf", draft_pdf_bytes)
-            open_docs.append(draft_doc)
+            meta = dict(workflow.metadata_json or {})
+            title = document_title(workflow)
+            case_number = meta.get("case_number") or ""
+            base_name = package_base_name(workflow)
 
-            # 2. Collect case attachments
-            # We fetch all case documents to merge them
-            doc_result = await db.execute(
-                select(DBDocument)
-                .where(DBDocument.case_id == workflow.case_id)
-                .order_by(DBDocument.created_at.asc())
-            )
-            case_documents = list(doc_result.scalars().all())
+            # 1. The pleading as court pages.
+            content = draft.content_json
+            if not (content or {}).get("content"):
+                from app.services.legal_drafting import _plain_text_to_tiptap
 
-            # Prioritize source document first, then remaining attachments
-            sorted_docs: List[DBDocument] = []
-            if workflow.source_document_id:
-                source_doc = next((d for d in case_documents if d.id == workflow.source_document_id), None)
-                if source_doc:
-                    sorted_docs.append(source_doc)
-            
-            for doc in case_documents:
-                if doc.id != workflow.source_document_id:
-                    sorted_docs.append(doc)
+                content = _plain_text_to_tiptap(draft.content_text or "")
+            pleading = legal_pdf.render_pleading(content)
+            pleading_pages = pdf_tools.page_count(pleading)
 
-            # Load attachment PDFs
-            attachments_with_pages: List[Tuple[str, fitz.Document]] = []
-            for doc in sorted_docs:
-                try:
-                    # Strip prefix or resolve relative URL path
-                    prefix = "http://localhost:8000/uploads/"
-                    url = doc.s3_url
-                    if url.startswith(prefix):
-                        relative_path = url[len(prefix):]
-                    else:
-                        marker = "/uploads/"
-                        idx = url.find(marker)
-                        if idx != -1:
-                            relative_path = url[idx + len(marker):]
-                        else:
-                            relative_path = url
-                    
-                    local_path = storage_service.upload_dir / relative_path
-                    if not local_path.exists():
-                        logger.warning("Attachment file not found at %s, skipping", local_path)
-                        continue
-                    
-                    att_doc = fitz.open(local_path)
-                    open_docs.append(att_doc)
-                    attachments_with_pages.append((doc.filename, att_doc))
-                except Exception as e:
-                    logger.error("Failed to load attachment document %s: %s", doc.filename, e, exc_info=True)
-                    continue
-
-            # 3. Calculate page ranges and build TOC
-            # Estimate: TOC is 1 page long
-            toc_page_count = 1
-            current_page = toc_page_count + 1
-
-            toc_items = []
-            
-            # Response Draft item
-            draft_len = len(draft_doc)
-            draft_end = current_page + draft_len - 1
-            toc_items.append({
-                "label": f"Response Draft: {draft.title}",
-                "type": "draft",
-                "page_start": current_page,
-                "page_end": draft_end
-            })
-            current_page = draft_end + 1
-
-            # Attachment items
-            for filename, att_doc in attachments_with_pages:
-                att_len = len(att_doc)
-                if att_len == 0:
-                    continue
-                att_end = current_page + att_len - 1
-                toc_items.append({
-                    "label": f"Attachment: {filename}",
-                    "type": "attachment",
-                    "page_start": current_page,
-                    "page_end": att_end
-                })
-                current_page = att_end + 1
-
-            # Generate the Table of Contents PDF
-            toc_pdf_bytes = generate_toc_pdf(toc_items)
-            toc_doc = fitz.open("pdf", toc_pdf_bytes)
-            open_docs.append(toc_doc)
-
-            # 4. Merge all documents
-            merged_doc = fitz.open()
-            open_docs.append(merged_doc)
-
-            # Insert TOC, Draft, and Attachments
-            merged_doc.insert_pdf(toc_doc)
-            merged_doc.insert_pdf(draft_doc)
-            for _, att_doc in attachments_with_pages:
-                merged_doc.insert_pdf(att_doc)
-
-            total_pages = len(merged_doc)
-
-            # Stamp page numbers on all pages (bottom right)
-            for page_idx, page in enumerate(merged_doc):
-                rect = page.rect
-                width = rect.width
-                height = rect.height
-                
-                # Bottom right margin stamp
-                page_num_str = f"Page {page_idx + 1} of {total_pages}"
-                point = fitz.Point(width - 100, height - 36)
-                page.insert_text(
-                    point,
-                    page_num_str,
-                    fontsize=8.5,
-                    fontname="helv",
-                    color=(0.3, 0.4, 0.5)  # Subtle cool grey
-                )
-
-            # 5. Chunking & size validation
-            # Save merged document to bytes
-            merged_pdf_bytes = merged_doc.tobytes()
-            total_size_bytes = len(merged_pdf_bytes)
-
-            chunks_list: List[Tuple[int, int]] = []
-            max_chunk_bytes = bundle.max_chunk_bytes or (25 * 1024 * 1024)
-
-            if total_size_bytes <= max_chunk_bytes:
-                chunks_list.append((0, total_pages - 1))
-            else:
-                # Divide into page ranges where each range is under max_chunk_bytes
-                chunk_start = 0
-                for p_idx in range(total_pages):
-                    test_doc = fitz.open()
-                    test_doc.insert_pdf(merged_doc, from_page=chunk_start, to_page=p_idx)
-                    test_bytes = test_doc.tobytes()
-                    test_size = len(test_bytes)
-                    test_doc.close()
-
-                    if test_size > max_chunk_bytes:
-                        if p_idx == chunk_start:
-                            # Edge case: single page exceeds max_chunk_bytes, we have to keep it
-                            end_page = p_idx
-                        else:
-                            end_page = p_idx - 1
-                        
-                        chunks_list.append((chunk_start, end_page))
-                        chunk_start = end_page + 1
-
-                if chunk_start < total_pages:
-                    chunks_list.append((chunk_start, total_pages - 1))
-
-            # 6. Save final artifacts
-            # Save TOC artifact
-            toc_url, toc_path = await storage_service.save_file_bytes(
-                toc_pdf_bytes,
-                destination=f"workflows/{workflow_id}/bundle",
-                filename="table_of_contents.pdf"
-            )
-            toc_artifact = await legal_workflow_crud.create_artifact(
-                db,
-                workflow,
-                artifact_in=LegalArtifactCreate(
-                    organization_id=organization_id,
-                    case_id=workflow.case_id,
-                    workflow_id=workflow_id,
-                    artifact_type=LegalArtifactType.TABLE_OF_CONTENTS.value,
-                    filename="table_of_contents.pdf",
-                    storage_url=toc_url,
-                    size_bytes=len(toc_pdf_bytes),
-                    metadata={}
-                )
-            )
-            await db.flush()
-            bundle.toc_artifact_id = toc_artifact.id
-
-            # Save full merged PDF artifact
-            final_url, final_path = await storage_service.save_file_bytes(
-                merged_pdf_bytes,
-                destination=f"workflows/{workflow_id}/bundle",
-                filename="final_bundle.pdf"
-            )
-            final_artifact = await legal_workflow_crud.create_artifact(
-                db,
-                workflow,
-                artifact_in=LegalArtifactCreate(
-                    organization_id=organization_id,
-                    case_id=workflow.case_id,
-                    workflow_id=workflow_id,
-                    artifact_type=LegalArtifactType.FINAL_BUNDLE.value,
-                    filename="final_bundle.pdf",
-                    storage_url=final_url,
-                    size_bytes=total_size_bytes,
-                    metadata={"page_count": total_pages}
-                )
-            )
-            await db.flush()
-            bundle.final_artifact_id = final_artifact.id
-
-            # Delete any existing items to support idempotent execution/retries
-            from app.db.models.legal_workflow import CourtBundleItem as DBCourtBundleItem
-            await db.execute(
-                select(DBCourtBundleItem)
-                .where(DBCourtBundleItem.bundle_id == bundle.id)
-            )
-            # SQLAlchemy cascade delete will handle cleanup or we can delete manually
-            for item in list(bundle.items):
-                db.delete(item)
-            await db.flush()
-
-            # Save each court chunk as a separate artifact and bundle item
-            chunks_manifest = []
-            for idx, (c_start, c_end) in enumerate(chunks_list):
-                chunk_doc = fitz.open()
-                chunk_doc.insert_pdf(merged_doc, from_page=c_start, to_page=c_end)
-                chunk_bytes = chunk_doc.tobytes()
-                chunk_doc.close()
-
-                chunk_filename = f"court_bundle_chunk_{idx + 1}.pdf"
-                chunk_url, chunk_path = await storage_service.save_file_bytes(
-                    chunk_bytes,
-                    destination=f"workflows/{workflow_id}/bundle/chunks",
-                    filename=chunk_filename
-                )
-
-                chunk_artifact = await legal_workflow_crud.create_artifact(
-                    db,
-                    workflow,
-                    artifact_in=LegalArtifactCreate(
-                        organization_id=organization_id,
-                        case_id=workflow.case_id,
-                        workflow_id=workflow_id,
-                        artifact_type=LegalArtifactType.COURT_CHUNK.value,
-                        filename=chunk_filename,
-                        storage_url=chunk_url,
-                        size_bytes=len(chunk_bytes),
-                        metadata={"page_start": c_start + 1, "page_end": c_end + 1}
+            # 2. The exhibits the lawyer chose, in order.
+            exhibits: List[Dict[str, Any]] = []
+            for number, spec in enumerate(meta.get("exhibits") or [], start=1):
+                doc = (
+                    await db.execute(
+                        select(DBDocument).where(
+                            DBDocument.id == int(spec.get("document_id") or 0),
+                            DBDocument.organization_id == organization_id,
+                        )
                     )
+                ).scalars().first()
+                label = (spec.get("label") or "").strip()
+                if not doc:
+                    raise ExhibitError(f"נספח {number}: המסמך אינו קיים עוד בתיק")
+                label = label or os.path.splitext(doc.filename or "")[0]
+                try:
+                    data, flags = await load_exhibit_pdf(doc)
+                except ExhibitError as exc:
+                    raise ExhibitError(f"נספח {number} ({label}): {exc}") from exc
+                exhibits.append({
+                    "number": number, "label": label, "document_id": doc.id, "pdf": data,
+                    "pages": pdf_tools.page_count(data), "flags": flags,
+                })
+
+            # 3. Exhibit index + covers, with exact page numbers (two passes: the index's own
+            #    length decides where every exhibit starts).
+            index_pdf = b""
+            covers: List[bytes] = []
+            index_pages = 0
+            if exhibits:
+                header = [line for line in (case_number, title) if line]
+
+                def build_index() -> bytes:
+                    return legal_pdf.render_exhibit_index(
+                        [{"number": e["number"], "label": e["label"], "page": e.get("page", "000")} for e in exhibits],
+                        header_lines=header,
+                    )
+
+                index_pages = pdf_tools.page_count(build_index())
+                for _ in range(3):
+                    page = pleading_pages + index_pages + 1
+                    for exhibit in exhibits:
+                        exhibit["page"] = page  # the cover sheet's page
+                        page += 1 + exhibit["pages"]
+                    index_pdf = build_index()
+                    if pdf_tools.page_count(index_pdf) == index_pages:
+                        break
+                    index_pages = pdf_tools.page_count(index_pdf)
+                covers = [legal_pdf.render_exhibit_cover(str(e["number"]), e["label"], case_number) for e in exhibits]
+
+            parts: List[bytes] = [pleading] + ([index_pdf] if index_pdf else [])
+            unit_ranges: List[Tuple[int, int]] = [(0, pleading_pages + index_pages - 1)]
+            cursor = pleading_pages + index_pages
+            for exhibit, cover in zip(exhibits, covers):
+                parts.extend([cover, exhibit["pdf"]])
+                unit_ranges.append((cursor, cursor + exhibit["pages"]))
+                cursor += 1 + exhibit["pages"]
+
+            merged = legal_pdf.stamp_page_numbers(pdf_tools.merge(parts))
+            total_pages = pdf_tools.page_count(merged)
+            total_size = len(merged)
+
+            # 4. Volumes under the Net HaMishpat cap, at exhibit boundaries.
+            cap = max_volume_bytes(bundle)
+            unit_sizes = [len(pdf_tools.slice_pages(merged, s, e)) for s, e in unit_ranges]
+            volume_ranges: List[Tuple[int, int]] = []
+            for v_start, v_end in plan_volumes(unit_ranges, unit_sizes, cap):
+                piece = pdf_tools.slice_pages(merged, v_start, v_end)
+                if len(piece) <= cap or v_start == v_end:
+                    volume_ranges.append((v_start, v_end))
+                else:  # one exhibit alone is over the cap: split it by size
+                    volume_ranges.extend((v_start + a, v_start + b) for a, b, _ in pdf_tools.split_by_size(piece, cap))
+            volume_bytes = [
+                merged if (s, e) == (0, total_pages - 1) else pdf_tools.slice_pages(merged, s, e)
+                for s, e in volume_ranges
+            ]
+            count = len(volume_bytes)
+
+            # 5. Artifacts: index, the whole package, each volume.
+            async def save(data: bytes, key_name: str, display: str, artifact_type: str, extra: Dict[str, Any]):
+                # Tenant-prefixed key like every other firm file (the legacy save_file_bytes
+                # helper stored workflow files without the organization prefix).
+                stored = await storage_service.store_bytes(
+                    data, organization_id=organization_id, filename=key_name, category="filings"
+                )
+                url = storage_service.reference_for(stored.key)
+                artifact = await legal_workflow_crud.create_artifact(
+                    db, workflow,
+                    artifact_in=LegalArtifactCreate(
+                        organization_id=organization_id, case_id=workflow.case_id, workflow_id=workflow_id,
+                        artifact_type=artifact_type, filename=display, storage_url=url,
+                        mime_type="application/pdf", size_bytes=len(data), metadata=extra,
+                    ),
                 )
                 await db.flush()
+                return artifact
 
-                bundle_item = CourtBundleItem(
-                    bundle=bundle,
-                    artifact_id=chunk_artifact.id,
-                    item_type=LegalArtifactType.COURT_CHUNK.value,
-                    label=f"Court Bundle Volume {idx + 1}",
-                    sort_order=idx + 1,
-                    page_start=c_start + 1,
-                    page_end=c_end + 1,
-                    redaction_status="not_required",
-                    metadata_json={"size_bytes": len(chunk_bytes)}
+            if index_pdf:
+                toc = await save(index_pdf, "exhibit_index.pdf", "תוכן עניינים - נספחים.pdf",
+                                 LegalArtifactType.TABLE_OF_CONTENTS.value, {})
+                bundle.toc_artifact_id = toc.id
+            final = await save(merged, "package.pdf", f"{base_name}.pdf", LegalArtifactType.FINAL_BUNDLE.value,
+                               {"page_count": total_pages})
+            bundle.final_artifact_id = final.id
+
+            for item in list(bundle.items):
+                await db.delete(item)
+            await db.flush()
+
+            volumes_manifest = []
+            for index, ((v_start, v_end), data) in enumerate(zip(volume_ranges, volume_bytes), start=1):
+                display = f"{base_name}.pdf" if count == 1 else f"{base_name} - חלק {index} מתוך {count}.pdf"
+                included = [e["number"] for e in exhibits if v_start <= e["page"] - 1 <= v_end]
+                artifact = await save(
+                    data, f"volume_{index}.pdf", display, LegalArtifactType.COURT_CHUNK.value,
+                    {"page_start": v_start + 1, "page_end": v_end + 1, "exhibits": included},
                 )
-                db.add(bundle_item)
-
-                chunks_manifest.append({
-                    "volume": idx + 1,
-                    "filename": chunk_filename,
-                    "size_bytes": len(chunk_bytes),
-                    "page_start": c_start + 1,
-                    "page_end": c_end + 1,
-                    "url": chunk_url
+                db.add(CourtBundleItem(
+                    bundle=bundle, artifact_id=artifact.id, item_type=LegalArtifactType.COURT_CHUNK.value,
+                    label=display, sort_order=index, page_start=v_start + 1, page_end=v_end + 1,
+                    redaction_status="not_required",
+                    metadata_json={"size_bytes": len(data), "exhibits": included, "filename": display},
+                ))
+                volumes_manifest.append({
+                    "volume": index, "filename": display, "size_bytes": len(data),
+                    "page_start": v_start + 1, "page_end": v_end + 1, "exhibits": included,
                 })
 
-            # Manifest metadata summary
             bundle.manifest = {
+                "title": title,
+                "case_number": case_number,
+                "assembled_at": datetime.utcnow().isoformat(),
                 "total_pages": total_pages,
-                "total_size_bytes": total_size_bytes,
-                "draft_pages": draft_len,
-                "attachments_count": len(attachments_with_pages),
-                "chunks_count": len(chunks_list),
-                "chunks": chunks_manifest,
-                "toc_items": toc_items
+                "total_size_bytes": total_size,
+                "pleading_pages": pleading_pages,
+                "index_pages": index_pages,
+                "max_volume_bytes": cap,
+                "exhibits": [{k: v for k, v in e.items() if k != "pdf"} for e in exhibits],
+                "volumes": volumes_manifest,
+                "chunks_count": count,
+                # Kept for older clients of the bundle panel.
+                "chunks": volumes_manifest,
+                "draft_pages": pleading_pages,
+                "attachments_count": len(exhibits),
             }
             bundle.status = CourtBundleStatus.READY.value
             bundle.error = None
 
-            # Mark all bundle workflow steps as completed
+            now = datetime.utcnow()
             for step in workflow.steps:
-                if step.step_key.startswith("bundle."):
+                if step.step_key == WorkflowStepKey.BUNDLE_REDACT.value:
+                    step.status = WorkflowStepStatus.SKIPPED.value  # v1: no redaction step
+                elif step.step_key.startswith("bundle."):
                     step.status = WorkflowStepStatus.COMPLETED.value
-                    step.completed_at = datetime.utcnow()
+                    step.completed_at = now
                     step.progress = 100
 
-            # Finalize transition
             await workflow_engine.transition_workflow(
-                db,
-                workflow,
-                WorkflowStatus.READY_FOR_COURT_SUBMISSION.value,
-                event_type="workflow.completed",
-                payload={"bundle_id": bundle.id}
+                db, workflow, WorkflowStatus.READY_FOR_COURT_SUBMISSION.value,
+                event_type="workflow.bundle_ready",
+                payload={"bundle_id": bundle.id, "volumes": count, "pages": total_pages},
             )
-
             await db.commit()
-            await workflow_engine.publish_workflow_update(
-                db, workflow_id, organization_id, "Court bundle assembled successfully!"
-            )
+            await workflow_engine.publish_workflow_update(db, workflow_id, organization_id, "Court package ready")
             return bundle
 
         except Exception as e:
-            logger.error("Court bundle assembly failed for workflow %s: %s", workflow_id, e, exc_info=True)
+            logger.error("Court bundle assembly failed for workflow %s: %s", workflow_id, type(e).__name__, exc_info=True)
             await db.rollback()
-
-            # Load fresh state to record failure
             try:
+                detail = str(e) if isinstance(e, (ExhibitError, legal_pdf.LegalPdfError)) else type(e).__name__
                 bundle.status = CourtBundleStatus.FAILED.value
-                bundle.error = {"detail": str(e), "failed_at": datetime.utcnow().isoformat()}
-                
-                # Mark running/pending bundle steps as FAILED
+                bundle.error = {"detail": detail, "failed_at": datetime.utcnow().isoformat()}
                 for step in workflow.steps:
-                    if step.step_key.startswith("bundle.") and step.status in (WorkflowStepStatus.RUNNING.value, WorkflowStepStatus.PENDING.value):
+                    if step.step_key.startswith("bundle.") and step.status in (
+                        WorkflowStepStatus.RUNNING.value, WorkflowStepStatus.PENDING.value
+                    ):
                         step.status = WorkflowStepStatus.FAILED.value
-                        step.error = {"detail": str(e)}
+                        step.error = {"detail": detail}
                         step.completed_at = datetime.utcnow()
-
                 workflow.status = WorkflowStatus.ASSEMBLY_FAILED.value
-                workflow.error = {"detail": str(e)}
-
+                workflow.error = {"detail": detail}
                 await db.commit()
-                await workflow_engine.publish_workflow_update(
-                    db, workflow_id, organization_id, f"Bundle assembly failed: {str(e)}"
-                )
+                await workflow_engine.publish_workflow_update(db, workflow_id, organization_id, "Bundle assembly failed")
             except Exception as internal_err:
                 logger.error("Failed to persist bundle failure status: %s", internal_err, exc_info=True)
-
-            raise e
-
-        finally:
-            # Safely close all PyMuPDF documents to release locked file handles
-            for doc in open_docs:
-                try:
-                    if not doc.is_closed:
-                        doc.close()
-                except Exception:
-                    pass
+            raise
 
 
 court_bundle_assembler = CourtBundleAssembler()

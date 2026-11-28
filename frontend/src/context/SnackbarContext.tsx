@@ -2,9 +2,13 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
+  useMemo,
+  useRef,
   useState,
   ReactNode,
 } from "react";
+import { useTranslation } from "react-i18next";
 
 type SnackbarType = "success" | "error" | "info" | "warning";
 
@@ -17,12 +21,13 @@ interface SnackbarState {
   open: boolean;
   message: string;
   type: SnackbarType;
+  /** Bumped on every show so repeated identical messages are re-announced. */
+  id: number;
 }
 
 interface SnackbarContextValue {
   showSnackbar: (message: string, options?: SnackbarOptions) => void;
   hideSnackbar: () => void;
-  snackbar: SnackbarState | null;
 }
 
 const SnackbarContext = createContext<SnackbarContextValue | undefined>(
@@ -31,6 +36,8 @@ const SnackbarContext = createContext<SnackbarContextValue | undefined>(
 
 export const SnackbarProvider = ({ children }: { children: ReactNode }) => {
   const [snackbar, setSnackbar] = useState<SnackbarState | null>(null);
+  const timerRef = useRef<number | null>(null);
+  const idRef = useRef(0);
 
   const hideSnackbar = useCallback(() => {
     setSnackbar((prev) => (prev ? { ...prev, open: false } : null));
@@ -38,44 +45,85 @@ export const SnackbarProvider = ({ children }: { children: ReactNode }) => {
 
   const showSnackbar = useCallback(
     (message: string, options?: SnackbarOptions) => {
-      const duration = options?.duration ?? 4000;
       const type = options?.type ?? "info";
+      // Errors stay a little longer so they can be read.
+      const duration = options?.duration ?? (type === "error" ? 6000 : 4000);
 
-      setSnackbar({ open: true, message, type });
+      idRef.current += 1;
+      setSnackbar({ open: true, message, type, id: idRef.current });
 
-      if (duration > 0) {
-        window.setTimeout(() => {
-          hideSnackbar();
-        }, duration);
-      }
+      if (timerRef.current) window.clearTimeout(timerRef.current);
+      timerRef.current = duration > 0 ? window.setTimeout(hideSnackbar, duration) : null;
     },
     [hideSnackbar]
   );
 
+  useEffect(() => () => {
+    if (timerRef.current) window.clearTimeout(timerRef.current);
+  }, []);
+
+  // Stable value: consumers don't re-render when a toast appears.
+  const value = useMemo(
+    () => ({ showSnackbar, hideSnackbar }),
+    [showSnackbar, hideSnackbar],
+  );
+
+  const isError = snackbar?.type === "error";
+
   return (
-    <SnackbarContext.Provider value={{ showSnackbar, hideSnackbar, snackbar }}>
+    <SnackbarContext.Provider value={value}>
       {children}
-      {snackbar && snackbar.open && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50">
-          <div
-            className={`px-4 py-3 rounded-lg shadow-lg text-sm text-white ${
-              snackbar.type === "success"
-                ? "bg-emerald-600"
-                : snackbar.type === "error"
-                ? "bg-red-600"
-                : snackbar.type === "warning"
-                ? "bg-amber-500"
-                : "bg-slate-800"
-            }`}
-          >
-            {snackbar.message}
-          </div>
-        </div>
-      )}
+      {/* Live regions are always mounted so screen readers pick up changes. */}
+      <div
+        aria-live="polite"
+        role="status"
+        className="fixed bottom-4 inset-x-0 z-[70] flex justify-center px-4 pointer-events-none"
+      >
+        {snackbar && snackbar.open && !isError && (
+          <SnackbarToast key={snackbar.id} snackbar={snackbar} onClose={hideSnackbar} />
+        )}
+      </div>
+      <div
+        aria-live="assertive"
+        role="alert"
+        className="fixed bottom-4 inset-x-0 z-[70] flex justify-center px-4 pointer-events-none"
+      >
+        {snackbar && snackbar.open && isError && (
+          <SnackbarToast key={snackbar.id} snackbar={snackbar} onClose={hideSnackbar} />
+        )}
+      </div>
     </SnackbarContext.Provider>
   );
 };
 
+function SnackbarToast({ snackbar, onClose }: { snackbar: SnackbarState; onClose: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <div
+      className={`pointer-events-auto max-w-lg px-4 py-3 rounded-lg shadow-lg text-sm text-white flex items-center gap-3 ${
+        snackbar.type === "success"
+          ? "bg-emerald-700"
+          : snackbar.type === "error"
+          ? "bg-red-700"
+          : snackbar.type === "warning"
+          ? "bg-amber-700"
+          : "bg-slate-800"
+      }`}
+    >
+      <span className="flex-1">{snackbar.message}</span>
+      <button
+        type="button"
+        onClick={onClose}
+        aria-label={t("common.close")}
+        className="shrink-0 rounded px-1 text-white/80 hover:text-white"
+      >
+        <span aria-hidden="true">×</span>
+      </button>
+    </div>
+  );
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
 export const useSnackbar = (): SnackbarContextValue => {
   const ctx = useContext(SnackbarContext);
   if (!ctx) {

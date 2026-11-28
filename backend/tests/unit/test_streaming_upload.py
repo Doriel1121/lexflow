@@ -1,141 +1,117 @@
-"""
-Unit tests for the streaming upload functionality in StorageService.
-Tests chunked read behavior and early size rejection.
-These tests don't require a running database.
-"""
+"""Unit tests for upload streaming and validation in the unified storage service.
 
-import asyncio
+Uploads are spooled in chunks (bounded memory), rejected as soon as they exceed the
+size limit, content-sniffed against the claimed extension, hashed, and stored under a
+tenant-prefixed, server-generated key. No database required.
+"""
+import hashlib
+import io
+
 import pytest
-from io import BytesIO
-from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
 from fastapi import HTTPException, UploadFile
 
+from app.services.storage import LocalStorage, spool_upload, validate_extension
 
-# ── Helpers ─────────────────────────────────────────────────────────────
 
-class FakeUploadFile:
-    """Fake UploadFile that simulates reading in chunks."""
+class CountingFile(io.BytesIO):
+    """BytesIO that records how many bytes were actually read (early-abort check)."""
 
-    def __init__(self, data: bytes, filename: str = "test.pdf"):
-        self.filename = filename
-        self._data = data
-        self._position = 0
+    def __init__(self, data: bytes):
+        super().__init__(data)
+        self.bytes_read = 0
 
-    async def read(self, size: int = -1) -> bytes:
-        if size < 0:
-            chunk = self._data[self._position:]
-            self._position = len(self._data)
-            return chunk
-        chunk = self._data[self._position:self._position + size]
-        self._position += len(chunk)
+    def read(self, size=-1):
+        chunk = super().read(size)
+        self.bytes_read += len(chunk)
         return chunk
 
 
-# ── Tests ───────────────────────────────────────────────────────────────
+PDF = b"%PDF-1.7\n" + b"0" * 5000
+
 
 @pytest.fixture
-def storage_service(tmp_path):
-    """Create a StorageService with a temp directory for testing."""
-    from app.services.storage import StorageService
-    service = StorageService.__new__(StorageService)
-    service.upload_dir = tmp_path / "uploads"
-    service.upload_dir.mkdir(parents=True, exist_ok=True)
-    return service
+def storage(tmp_path):
+    s = LocalStorage()
+    s.upload_dir = tmp_path
+    return s
 
 
-@pytest.mark.asyncio
-async def test_upload_small_file_succeeds(storage_service, tmp_path):
-    """A file under the size limit should be saved successfully."""
-    data = b"Hello, this is a small test file." * 100  # ~3.2 KB
-    fake_file = FakeUploadFile(data, filename="small.pdf")
-
-    url, file_path = await storage_service.upload_file(fake_file, "test/path")
-
-    assert file_path.exists()
-    assert file_path.read_bytes() == data
-    assert "test/path/small.pdf" in url
+async def test_upload_small_file_succeeds(storage, tmp_path):
+    stored = await storage.store_upload(UploadFile(filename="contract.pdf", file=io.BytesIO(PDF)), organization_id=7)
+    assert stored.key.startswith("org/7/docs/") and stored.key.endswith("/contract.pdf")
+    assert stored.size == len(PDF)
+    assert stored.sha256 == hashlib.sha256(PDF).hexdigest()
+    assert (tmp_path / stored.key).read_bytes() == PDF
 
 
-@pytest.mark.asyncio
-async def test_upload_rejects_oversized_file_early(storage_service):
-    """A file exceeding MAX_FILE_SIZE should be rejected and no file should remain."""
-    from app.services.storage import MAX_FILE_SIZE
-
-    # Create data that exceeds the limit
-    data = b"x" * (MAX_FILE_SIZE + 1024)
-    fake_file = FakeUploadFile(data, filename="huge.pdf")
-
-    with pytest.raises(HTTPException) as exc_info:
-        await storage_service.upload_file(fake_file, "test/path")
-
-    assert exc_info.value.status_code == 400
-    assert "too large" in exc_info.value.detail.lower()
-
-    # Verify no partial file remains
-    possible_path = storage_service.upload_dir / "test/path" / "huge.pdf"
-    assert not possible_path.exists()
+async def test_upload_rejects_oversized_file_early():
+    big = CountingFile(b"%PDF-" + b"x" * (5 * 1024 * 1024))
+    with pytest.raises(HTTPException) as exc:
+        await spool_upload(UploadFile(filename="big.pdf", file=big), max_bytes=1024 * 1024, ext=".pdf")
+    assert exc.value.status_code == 413
+    # Stopped reading shortly after crossing the limit instead of consuming everything.
+    assert big.bytes_read <= 2 * 1024 * 1024 + 1
 
 
-@pytest.mark.asyncio
-async def test_upload_rejects_exactly_at_limit(storage_service):
-    """A file exactly at MAX_FILE_SIZE should be accepted (boundary case)."""
-    from app.services.storage import MAX_FILE_SIZE
-
-    data = b"x" * MAX_FILE_SIZE
-    fake_file = FakeUploadFile(data, filename="exact.pdf")
-
-    url, file_path = await storage_service.upload_file(fake_file, "test/path")
-
-    assert file_path.exists()
-    assert len(file_path.read_bytes()) == MAX_FILE_SIZE
+async def test_upload_accepts_exactly_at_limit():
+    data = b"%PDF-" + b"x" * (1024 - 5)
+    spooled, size, _ = await spool_upload(UploadFile(filename="edge.pdf", file=io.BytesIO(data)), max_bytes=1024, ext=".pdf")
+    spooled.close()
+    assert size == 1024
 
 
-@pytest.mark.asyncio
-async def test_upload_rejects_invalid_extension(storage_service):
-    """Files with disallowed extensions should be rejected."""
-    fake_file = FakeUploadFile(b"data", filename="malware.exe")
-
-    with pytest.raises(HTTPException) as exc_info:
-        await storage_service.upload_file(fake_file, "test/path")
-
-    assert exc_info.value.status_code == 400
-    assert "not allowed" in exc_info.value.detail.lower()
+async def test_upload_rejects_invalid_extension():
+    with pytest.raises(HTTPException) as exc:
+        validate_extension("malware.exe")
+    assert exc.value.status_code == 400
+    with pytest.raises(HTTPException):
+        validate_extension("legacy.doc")  # binary .doc is not supported
 
 
-@pytest.mark.asyncio
-async def test_upload_rejects_empty_filename(storage_service):
-    """Files with no filename should be rejected."""
-    fake_file = FakeUploadFile(b"data", filename="")
-    fake_file.filename = None
-
-    with pytest.raises(HTTPException) as exc_info:
-        await storage_service.upload_file(fake_file, "test/path")
-
-    assert exc_info.value.status_code == 400
+async def test_upload_rejects_empty_filename():
+    with pytest.raises(HTTPException) as exc:
+        validate_extension("")
+    assert exc.value.status_code == 400
 
 
-@pytest.mark.asyncio
-async def test_upload_chunked_reading(storage_service):
-    """Verify that the upload reads in chunks (64KB), not all at once."""
-    chunk_size = 64 * 1024  # 64 KB
-    # Create a file larger than one chunk but under the limit
-    data = b"y" * (chunk_size * 3 + 1000)  # ~193 KB
-    fake_file = FakeUploadFile(data, filename="chunked.pdf")
-
-    url, file_path = await storage_service.upload_file(fake_file, "test/path")
-
-    assert file_path.exists()
-    assert file_path.read_bytes() == data
+async def test_upload_rejects_empty_and_mismatched_content():
+    with pytest.raises(HTTPException) as exc:
+        await spool_upload(UploadFile(filename="empty.pdf", file=io.BytesIO(b"")), max_bytes=1024, ext=".pdf")
+    assert exc.value.status_code == 400
+    with pytest.raises(HTTPException) as exc:
+        await spool_upload(UploadFile(filename="x.png", file=io.BytesIO(b"%PDF-1.4")), max_bytes=1024, ext=".png")
+    assert exc.value.status_code == 400
 
 
-@pytest.mark.asyncio
-async def test_upload_creates_destination_directory(storage_service):
-    """Upload should create destination directory if it doesn't exist."""
-    data = b"content"
-    fake_file = FakeUploadFile(data, filename="nested.pdf")
+async def test_hebrew_text_files_are_accepted():
+    hebrew = "הסכם שכירות בין הצדדים".encode("utf-8")
+    spooled, size, _ = await spool_upload(UploadFile(filename="הסכם.txt", file=io.BytesIO(hebrew)), max_bytes=1024, ext=".txt")
+    spooled.close()
+    assert size == len(hebrew)
 
-    url, file_path = await storage_service.upload_file(fake_file, "deep/nested/path")
 
-    assert file_path.exists()
-    assert file_path.parent.name == "path"
+async def test_same_filename_never_collides(storage):
+    a = await storage.store_upload(UploadFile(filename="contract.pdf", file=io.BytesIO(PDF)), organization_id=1)
+    b = await storage.store_upload(UploadFile(filename="contract.pdf", file=io.BytesIO(PDF)), organization_id=2)
+    c = await storage.store_upload(UploadFile(filename="contract.pdf", file=io.BytesIO(PDF)), organization_id=1)
+    assert len({a.key, b.key, c.key}) == 3
+    assert await storage.delete(a.key) and await storage.exists(b.key) and await storage.exists(c.key)
+
+
+async def test_path_traversal_filenames_stay_inside_upload_dir(storage, tmp_path):
+    stored = await storage.store_upload(
+        UploadFile(filename="../../../etc/passwd.txt", file=io.BytesIO(b"hello")), organization_id=1
+    )
+    path = (tmp_path / stored.key).resolve()
+    assert tmp_path.resolve() in path.parents
+    assert stored.key.endswith("/passwd.txt")
+
+
+def test_display_filename_restores_quotes_browsers_percent_encode():
+    from app.services.storage import display_filename
+
+    # Browsers send '"' in a multipart filename as %22 — Hebrew names carry it all the time.
+    assert display_filename('החלטה ת%22א 45678-09-26.pdf') == 'החלטה ת"א 45678-09-26.pdf'
+    assert display_filename('C:\fakepath\יזמות הצפון בע%22מ.docx') == 'יזמות הצפון בע"מ.docx'
+    assert display_filename("bad\x00name%0A.pdf") == "badname.pdf"
+    assert display_filename("", default="document") == "document"

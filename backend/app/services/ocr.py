@@ -1,163 +1,193 @@
-from typing import Optional
-import os
+"""Text extraction for uploaded documents.
+
+Failures are explicit: ``OCRError`` carries a machine-readable reason that the
+pipeline stores as ``documents.failure_reason`` (the UI shows it with a Retry
+button). Nothing returns placeholder text that could be mistaken for content.
+"""
+from __future__ import annotations
+
+import asyncio
 import logging
+from collections import Counter
 from pathlib import Path
+from typing import Awaitable, Callable, Optional
 
 logger = logging.getLogger(__name__)
 
+ProgressCallback = Optional[Callable[[int, int], Awaitable[None]]]
+PAGE_BREAK = "\n\n--- Page Break ---\n\n"
+TEXT_EXTENSIONS = {".txt", ".md", ".csv", ".log"}
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".tif", ".tiff"}
+
+
+class OCRError(Exception):
+    def __init__(self, reason: str, message: str = ""):
+        self.reason = reason
+        super().__init__(message or reason)
+
+
+def detect_language(text: str) -> str:
+    """'he', 'en' or 'mixed', from the script mix of the first 20k characters."""
+    sample = (text or "")[:20000]
+    hebrew = sum(1 for ch in sample if "֐" <= ch <= "׿")
+    latin = sum(1 for ch in sample if ("a" <= ch.lower() <= "z"))
+    letters = hebrew + latin
+    if letters == 0:
+        return "unknown"
+    if hebrew / letters >= 0.6:
+        return "he"
+    if latin / letters >= 0.85:
+        return "en"
+    return "mixed"
+
+
 class OCRService:
-    def __init__(self):
-        pass
-
     def _looks_like_corrupted_pdf_text(self, text: str, page_count: int) -> bool:
-        """Detect PDFs that expose long but unusable embedded text.
-
-        Some RTL/Hebrew PDFs contain extractable text streams, but the glyph mapping is
-        broken/mirrored and full of repeated fragments. Length alone is therefore not
-        a safe signal that OCR can be skipped.
-        """
-        clean = text or ""
-        stripped = clean.strip()
+        """Detect PDFs whose embedded Hebrew text layer is broken/mirrored, so OCR is needed
+        even though plenty of characters were extracted."""
+        stripped = (text or "").strip()
         if not stripped:
             return True
-
-        # If the PDF extracted enough text and it contains Hebrew plus obvious
-        # non-Hebrew glyph-map artifacts, prefer OCR. This catches the LegalOS
-        # lease sample without forcing OCR for normal English PDFs.
         sample = stripped[: min(len(stripped), 8000)]
         total_chars = max(1, len(sample))
-        hebrew_chars = sum(1 for ch in sample if "\u0590" <= ch <= "\u05FF")
-        armenian_artifacts = sum(1 for ch in sample if "\u0530" <= ch <= "\u058F")
+        hebrew_chars = sum(1 for ch in sample if "֐" <= ch <= "׿")
+        armenian_artifacts = sum(1 for ch in sample if "԰" <= ch <= "֏")
         control_artifacts = sum(1 for ch in sample if ord(ch) < 32 and ch not in "\n\r\t\f")
-
         repeated_phrases = 0
         words = [word for word in sample.split() if len(word) >= 5]
         if words:
-            from collections import Counter
             counts = Counter(words)
             repeated_phrases = sum(1 for _, count in counts.most_common(12) if count >= max(4, page_count + 1))
-
         artifact_ratio = (armenian_artifacts + control_artifacts) / total_chars
-        has_hebrew = hebrew_chars >= 20
-        return has_hebrew and (artifact_ratio >= 0.01 or repeated_phrases >= 3)
-    
-    async def extract_text_from_file(self, file_path: str) -> dict:
-        """Extract text from file with metadata.
-        
-        For B2/R2 storage: Automatically downloads file to temp location before processing.
-        """
-        from app.services.file_processor import FileProcessor
-        
-        logger.info(f"Starting OCR extraction for: {file_path}")
-        
-        # If using B2/R2, download file to temp location first
-        # Use async version since we're in an async context
-        actual_file_path = await FileProcessor.get_processing_file_path_async(file_path)
-        is_temp_cloud_file = (actual_file_path != file_path)
-        
-        logger.info(f"Processing file path: {actual_file_path} (temp={is_temp_cloud_file})")
-        
-        try:
-            path = Path(actual_file_path)
-            if not path.exists():
-                logger.error(f"FILE NOT FOUND: {actual_file_path} (original: {file_path})")
-                # Don't return placeholder - return explicit error for debugging
-                return {
-                    "text": "",
-                    "language": "en",
-                    "page_count": 0,
-                    "error": f"File not found: {actual_file_path}"
-                }
-            
-            # Text files
-            if path.suffix.lower() in ['.txt', '.md', '.csv', '.log']:
-                try:
-                    with open(path, 'r', encoding='utf-8') as f:
-                        text = f.read()
-                        logger.info(f"Successfully extracted text from {path.suffix} file: {len(text)} characters")
-                        return {"text": text, "language": "en", "page_count": 1}
-                except UnicodeDecodeError as e:
-                    logger.warning(f"Text file encoding error for {path.name}: {e}. Trying latin-1 encoding...")
-                    try:
-                        with open(path, 'r', encoding='latin-1') as f:
-                            text = f.read()
-                            logger.info(f"Successfully extracted text with latin-1: {len(text)} characters")
-                            return {"text": text, "language": "en", "page_count": 1}
-                    except Exception as e2:
-                        logger.error(f"Failed to read text file with latin-1: {e2}", exc_info=True)
-                except Exception as e:
-                    logger.error(f"Failed to extract text from {path.name}: {type(e).__name__}: {e}", exc_info=True)
-            
-            # PDF files
-            if path.suffix.lower() == '.pdf':
-                try:
-                    import PyPDF2
-                    text_parts = []
-                    page_count = 0
-                    with open(path, 'rb') as f:
-                        reader = PyPDF2.PdfReader(f)
-                        page_count = len(reader.pages)
-                        for idx, page in enumerate(reader.pages):
-                            page_text = page.extract_text() or ""
-                            text_parts.append(page_text)
-                    # Join pages with an explicit page break marker so downstream
-                    # services (chunker, normalization) can preserve page numbers.
-                    joined_text = "\n\n--- Page Break ---\n\n".join(text_parts)
+        return hebrew_chars >= 20 and (artifact_ratio >= 0.01 or repeated_phrases >= 3)
 
-                    # Hybrid Routing Logic
-                    # If this is a digital PDF, text length will be substantial. 
-                    # If it's a scanned PDF, PyPDF2 extracts virtually nothing (or just noise).
-                    # We expect at least ~100 characters per page for a real digital document.
-                    text_length = len(joined_text.strip())
-                    threshold = max(200, page_count * 100)
-                    
-                    if text_length < threshold or self._looks_like_corrupted_pdf_text(joined_text, page_count):
-                        logger.info(
-                            "PDF text extraction looked weak/corrupted (chars=%s, threshold=%s, pages=%s). Falling back to OCR.",
-                            text_length,
-                            threshold,
-                            page_count,
-                        )
-                        from app.services.ocr_engine import tesseract_ocr_service
-                        return await tesseract_ocr_service.extract_text_from_scanned_pdf(actual_file_path)
-                    
-                    return {"text": joined_text, "language": "en", "page_count": page_count}
-                except Exception as e:
-                    # If PyPDF2 crashes entirely (corrupted metadata etc), fallback to OCR
-                    from app.services.ocr_engine import tesseract_ocr_service
-                    return await tesseract_ocr_service.extract_text_from_scanned_pdf(actual_file_path)
-            
-            # DOCX/DOC files
-            if path.suffix.lower() in ['.docx', '.doc']:
+    # ── Format handlers (sync; run in a thread) ──────────────────────
+    def _read_text_file(self, path: Path) -> str:
+        raw = path.read_bytes()
+        for encoding in ("utf-8-sig", "cp1255", "latin-1"):
+            try:
+                return raw.decode(encoding)
+            except UnicodeDecodeError:
+                continue
+        raise OCRError("unreadable_text", "Could not decode the text file.")
+
+    def _read_pdf_text_layer(self, path: Path) -> tuple[str, int]:
+        try:
+            from pypdf import PdfReader  # maintained successor of PyPDF2
+        except ImportError:  # pragma: no cover
+            from PyPDF2 import PdfReader
+        reader = PdfReader(str(path))
+        if getattr(reader, "is_encrypted", False):
+            try:
+                reader.decrypt("")
+            except Exception:
+                raise OCRError("encrypted_pdf", "The PDF is password-protected.")
+        parts = [(page.extract_text() or "") for page in reader.pages]
+        text = PAGE_BREAK.join(parts)
+
+        from app.services.pdf_text import (
+            extract_rtl_aware_text,
+            misorder_score,
+            text_layer_is_fragmented,
+            text_layer_is_misordered,
+        )
+
+        fragmented = text_layer_is_fragmented(text)
+        if fragmented or text_layer_is_misordered(text):
+            # Plain extraction failed on this PDF's Hebrew: one letter per line (Chrome/Google
+            # Docs "Print to PDF") or numbers torn out of their sentences (visual-order runs).
+            # Rebuild lines from glyph positions and keep the result only if it is better.
+            rebuilt = extract_rtl_aware_text(reader, PAGE_BREAK)
+            if (
+                rebuilt
+                and not text_layer_is_fragmented(rebuilt[0])
+                and len(rebuilt[0].strip()) >= len(text.strip()) * 0.5
+                and (fragmented or misorder_score(rebuilt[0]) < misorder_score(text) / 2)
+            ):
+                logger.info(
+                    "PDF text layer was %s; rebuilt it from glyph positions.",
+                    "fragmented" if fragmented else "out of order",
+                )
+                return rebuilt
+        return text, len(parts)
+
+    def _read_docx(self, path: Path) -> str:
+        from docx import Document
+
+        doc = Document(str(path))
+        parts = [para.text for para in doc.paragraphs]
+        for table in doc.tables:
+            for row in table.rows:
+                parts.append(" | ".join(cell.text for cell in row.cells))
+        for section in doc.sections:
+            for block in (section.header, section.footer):
+                parts.extend(p.text for p in block.paragraphs if p.text.strip())
+        return "\n".join(parts)
+
+    async def extract_text_from_file(self, file_path: str, on_progress: ProgressCallback = None) -> dict:
+        """Return ``{"text", "language", "page_count", "ocr", "failed_pages"}`` or raise OCRError."""
+        from app.services.file_processor import FileProcessor
+
+        try:
+            local_path = await FileProcessor.get_processing_file_path_async(file_path)
+        except FileNotFoundError:
+            raise OCRError("file_missing", "The stored file could not be found.")
+
+        try:
+            path = Path(local_path)
+            if not path.is_file():
+                raise OCRError("file_missing", "The stored file could not be found.")
+            ext = path.suffix.lower()
+            result: dict
+
+            if ext in TEXT_EXTENSIONS:
+                text = await asyncio.to_thread(self._read_text_file, path)
+                result = {"text": text, "page_count": 1, "ocr": False, "failed_pages": 0}
+            elif ext == ".pdf":
+                from app.services.ocr_engine import tesseract_ocr_service
+
                 try:
-                    from docx import Document
-                    doc = Document(path)
-                    text_parts = [para.text for para in doc.paragraphs]
-                    # Also extract text from tables
-                    for table in doc.tables:
-                        for row in table.rows:
-                            for cell in row.cells:
-                                text_parts.append(cell.text)
-                    full_text = "\n".join(text_parts)
-                    logger.info(f"Successfully extracted text from DOCX: {len(full_text)} characters")
-                    return {"text": full_text, "language": "en", "page_count": 1}
+                    text, page_count = await asyncio.to_thread(self._read_pdf_text_layer, path)
+                except OCRError:
+                    raise
                 except Exception as e:
-                    logger.error(f"Failed to extract text from DOCX: {e}", exc_info=True)
-                    return {"text": "", "language": "en", "page_count": 0}
-            
-            # Other files
-            return {"text": f"Document: {path.name}\n\nFile Type: {path.suffix}\nSize: {path.stat().st_size} bytes", "language": "en", "page_count": 1}
-        except Exception as e:
-            return {"text": f"Document uploaded: {path.name if 'path' in locals() else 'file'}", "language": "en", "page_count": 0}
+                    logger.info("PDF text layer unreadable (%s); using OCR.", type(e).__name__)
+                    text, page_count = "", 0
+                from app.services.pdf_text import text_layer_is_fragmented
+
+                threshold = max(200, page_count * 100)
+                if (
+                    len(text.strip()) < threshold
+                    or self._looks_like_corrupted_pdf_text(text, page_count)
+                    or text_layer_is_fragmented(text)  # could not be rebuilt: read the pages instead
+                ):
+                    result = await tesseract_ocr_service.extract_text_from_scanned_pdf(str(path), on_progress)
+                else:
+                    result = {"text": text, "page_count": page_count, "ocr": False, "failed_pages": 0}
+            elif ext == ".docx":
+                try:
+                    text = await asyncio.to_thread(self._read_docx, path)
+                except Exception as e:
+                    raise OCRError("unreadable_docx", f"Could not read the Word document ({type(e).__name__}).")
+                result = {"text": text, "page_count": max(1, len(text) // 3000), "ocr": False, "failed_pages": 0}
+            elif ext in IMAGE_EXTENSIONS:
+                from app.services.ocr_engine import tesseract_ocr_service
+
+                result = await tesseract_ocr_service.extract_text_from_image(str(path), on_progress)
+            elif ext == ".doc":
+                raise OCRError("unsupported_doc", "Legacy .doc files are not supported. Save as DOCX or PDF and upload again.")
+            else:
+                raise OCRError("unsupported_format", f"Unsupported file type: {ext or 'unknown'}")
+
+            if not (result.get("text") or "").strip():
+                raise OCRError("no_text_extracted", "No readable text was found in the document.")
+            result["language"] = detect_language(result["text"])
+            return result
         finally:
-            # Clean up B2/R2 temp file if downloaded
-            if is_temp_cloud_file:
-                FileProcessor.cleanup_temp_file(actual_file_path)
-    
+            FileProcessor.cleanup_temp_file(local_path)
+
     async def extract_text(self, file_path: str, language: Optional[str] = None) -> dict:
         return await self.extract_text_from_file(file_path)
 
-    async def detect_language(self, file_path: str) -> str:
-        return "en"
 
 ocr_service = OCRService()

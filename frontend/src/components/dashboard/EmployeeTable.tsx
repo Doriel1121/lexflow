@@ -106,7 +106,7 @@ export function EmployeeTable() {
           <h3 className="text-sm font-bold text-slate-700 uppercase tracking-wide">
             {t("dashboardPage.teamPerformance")}
           </h3>
-          <span className="ml-auto text-xs text-slate-400">
+          <span className="ms-auto text-xs text-slate-400">
             {employees.length} {t("dashboardPage.members")}
           </span>
         </div>
@@ -163,7 +163,7 @@ export function EmployeeTable() {
                   <span className="text-sm font-semibold text-slate-700">
                     {emp.open_cases}
                   </span>
-                  <span className="text-xs text-slate-400 ml-1">
+                  <span className="text-xs text-slate-400 ms-1">
                     / {emp.total_assigned_cases}
                   </span>
                 </td>

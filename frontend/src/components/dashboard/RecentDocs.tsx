@@ -53,7 +53,7 @@ export function RecentDocs() {
         </h3>
         <a
           href="/documents"
-          className="text-xs text-slate-400 hover:text-slate-600 font-medium transition-colors"
+          className="text-xs text-slate-500 hover:text-slate-600 font-medium transition-colors"
         >
           {t("dashboardPage.viewAll")}
         </a>
@@ -62,16 +62,16 @@ export function RecentDocs() {
         <table className="w-full text-sm text-start">
           <thead>
             <tr className="border-t border-b border-slate-50">
-              <th className="px-5 py-2.5 text-xs font-semibold text-slate-400 uppercase text-start tracking-wider">
+              <th className="px-5 py-2.5 text-xs font-semibold text-slate-500 uppercase text-start tracking-wider">
                 {t("dashboardPage.document")}
               </th>
-              <th className="px-5 py-2.5 text-xs font-semibold text-slate-400 uppercase text-start tracking-wider">
+              <th className="px-5 py-2.5 text-xs font-semibold text-slate-500 uppercase text-start tracking-wider">
                 {t("dashboardPage.case")}
               </th>
-              <th className="px-5 py-2.5 text-xs font-semibold text-slate-400 uppercase text-start tracking-wider">
+              <th className="px-5 py-2.5 text-xs font-semibold text-slate-500 uppercase text-start tracking-wider">
                 {t("dashboardPage.uploaded")}
               </th>
-              <th className="px-5 py-2.5 text-xs font-semibold text-slate-400 uppercase text-start tracking-wider">
+              <th className="px-5 py-2.5 text-xs font-semibold text-slate-500 uppercase text-start tracking-wider">
                 {t("dashboardPage.status")}
               </th>
             </tr>
@@ -81,7 +81,7 @@ export function RecentDocs() {
               <tr>
                 <td
                   colSpan={4}
-                  className="px-5 py-8 text-center text-slate-400 text-sm"
+                  className="px-5 py-8 text-center text-slate-500 text-sm"
                 >
                   <div className="flex items-center justify-center gap-2">
                     <div className="h-4 w-4 rounded-full border-2 border-slate-200 border-t-slate-400 animate-spin" />
@@ -93,7 +93,7 @@ export function RecentDocs() {
               <tr>
                 <td
                   colSpan={4}
-                  className="px-5 py-10 text-center text-slate-400 text-sm"
+                  className="px-5 py-10 text-center text-slate-500 text-sm"
                 >
                   {t("documentsPage.noDocumentsUploaded")}
                 </td>
@@ -106,7 +106,7 @@ export function RecentDocs() {
                 >
                   <td className="px-5 py-3.5">
                     <div className="flex items-center gap-3">
-                      <div className="p-1.5 bg-slate-100 rounded-lg text-slate-400 shrink-0">
+                      <div className="p-1.5 bg-slate-100 rounded-lg text-slate-500 shrink-0">
                         <FileText className="h-3.5 w-3.5" />
                       </div>
                       <span className="font-medium text-slate-700 truncate max-w-[180px] group-hover:text-blue-600 transition-colors">
@@ -117,7 +117,7 @@ export function RecentDocs() {
                   <td className="px-5 py-3.5 text-slate-500 text-xs">
                     {t("dashboardPage.caseNumber", { id: doc.case_id })}
                   </td>
-                  <td className="px-5 py-3.5 text-slate-400 text-xs">
+                  <td className="px-5 py-3.5 text-slate-500 text-xs">
                     {formatDate(doc.created_at)}
                   </td>
                   <td className="px-5 py-3.5">

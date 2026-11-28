@@ -1,11 +1,11 @@
 from typing import Any, List
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import get_current_active_user
 from app.db.session import get_db
 from app.crud.crud_notification import notification_crud
-from app.schemas.notification import NotificationCreate, NotificationOut
+from app.schemas.notification import NotificationOut
 from app.db.models.user import User
 
 router = APIRouter()
@@ -36,41 +36,10 @@ async def read_unread_count(
     count = await notification_crud.get_unread_count_by_user(db=db, user_id=current_user.id)
     return count
 
-@router.post("/", response_model=NotificationOut)
-async def create_notification(
-    *,
-    db: AsyncSession = Depends(get_db),
-    notification_in: NotificationCreate,
-    current_user: User = Depends(get_current_active_user),
-) -> Any:
-    """
-    Create new notification.
-    """
-    # Normally this would be internal, but for testing purposes we can expose it
-    # We might want to restrict this to system/admin or internal functions in production
-    notification = await notification_crud.create(db=db, obj_in=notification_in)
-    
-    # Broadcast to WebSocket
-    from app.api.ws.notifications import notification_manager
-    await notification_manager.broadcast_to_user(
-        user_id=notification_in.user_id,
-        message={
-            "type": "new_notification",
-            "data": {
-                "id": notification.id,
-                "type": notification.type,
-                "title": notification.title,
-                "message": notification.message,
-                "link": notification.link,
-                "source_type": notification.source_type,
-                "source_id": notification.source_id,
-                "read": notification.read,
-                "created_at": notification.created_at.isoformat() if notification.created_at else None
-            }
-        }
-    )
-    
-    return notification
+# Notifications are created internally (pipeline, deadlines, invitations). There is
+# deliberately no public "create notification" endpoint: it allowed any user to push
+# notifications with arbitrary links to arbitrary users (cross-tenant phishing).
+
 
 @router.patch("/{notification_id}/read", response_model=NotificationOut)
 async def mark_notification_read(

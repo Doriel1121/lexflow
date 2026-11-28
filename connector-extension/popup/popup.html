@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <title>LexFlow Connector</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <h1>LexFlow Connector</h1>
+    <p class="sub">נט המשפט ↔ LexFlow · הפרטים שלכם לא יוצאים מהדפדפן</p>
+  </header>
+
+  <section id="pair" hidden>
+    <label>כתובת LexFlow
+      <input id="apiBase" type="url" placeholder="https://app.lexflow.co.il" dir="ltr">
+    </label>
+    <label>קוד חיבור (מ-LexFlow → הגדרות → נט המשפט)
+      <input id="code" placeholder="3F9A-0C21-7B44" dir="ltr" autocomplete="off">
+    </label>
+    <button id="pairButton">חיבור</button>
+  </section>
+
+  <section id="paired" hidden>
+    <p class="ok">מחובר ל-<span id="apiShown" dir="ltr"></span></p>
+    <p id="adapterLine" class="muted"></p>
+    <p class="muted">הסנכרון פועל כשאתם מחוברים לנט המשפט ופותחים תיק. ההגשה תמיד נעשית בלחיצה שלכם.</p>
+    <details>
+      <summary>מצב תיעוד (לבניית החיבור)</summary>
+      <p class="muted">שומר את מבנה העמודים בלבד — כל טקסט מוסתר. יש להפעיל רק לבקשת צוות LexFlow.</p>
+      <label class="row"><input id="capture" type="checkbox"> הפעלת מצב תיעוד</label>
+      <button id="exportCaptures" class="secondary">ייצוא תיעוד (<span id="captureCount">0</span>)</button>
+    </details>
+    <button id="unpair" class="secondary">ניתוק</button>
+  </section>
+
+  <p id="message" role="status"></p>
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -54,6 +54,10 @@ export interface DeadlineDetail {
   description: string | null;
   days_until: number;
   confidence: number;
+  status?: "suggested" | "confirmed" | "dismissed";
+  source?: "ai" | "ner" | "manual" | "rule" | "court";
+  /** Already long past when the document arrived: shown as history, never as overdue. */
+  historical?: boolean;
 }
 
 export interface EntityDetail {

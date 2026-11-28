@@ -30,7 +30,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from datetime import datetime, date, timedelta
+from datetime import datetime, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -42,7 +42,6 @@ from app.core.dependencies import get_db, RoleChecker
 from app.db.models.user import User, UserRole
 from app.db.models.organization import Organization
 from app.db.models.audit_log import AuditLog
-from app.db.models.system_analytics import SystemMetricsDaily, TenantCohort
 from app.db.models.ai_usage_event import AIUsageEvent
 from app.schemas.admin import (
     AdminDashboardResponse,
@@ -55,7 +54,6 @@ from app.schemas.organization import OrganizationCreate
 from app.schemas.user import UserCreate
 from app.crud.organization import organization_crud
 from app.crud.user import user_crud
-from app.core.security import get_password_hash
 from app.services.audit import log_audit
 from app.services.ai_costs import estimate_ai_cost
 from app.services.system_analytics import (

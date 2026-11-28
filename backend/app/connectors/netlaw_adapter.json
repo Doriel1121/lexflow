@@ -1,0 +1,29 @@
+{
+  "adapter": "netlaw",
+  "version": "0.1.0",
+  "verified": false,
+  "notes": "Selectors are filled from a pilot lawyer's capture session (Connector capture mode). Until then only capture mode runs; sync and assisted filing stay off. Bump `version` on every change; the extension reports it in telemetry.",
+  "hosts": ["court.gov.il", "www.court.gov.il", "net-hamishpat.court.gov.il"],
+  "pacing": { "min_delay_ms": 1500, "max_pages_per_sync": 60, "sync_interval_minutes": 30 },
+  "pages": {
+    "case_list": {
+      "url_patterns": [],
+      "row": null,
+      "fields": { "case_number": null, "court": null, "title": null, "status": null, "link": null }
+    },
+    "case_page": {
+      "url_patterns": [],
+      "fields": { "case_number": null, "court": null, "judge": null, "parties": null },
+      "hearings": { "row": null, "fields": { "date": null, "time": null, "description": null, "location": null } },
+      "documents": { "row": null, "fields": { "external_id": null, "title": null, "kind": null, "filed_at": null, "download": null } }
+    },
+    "filing_form": {
+      "url_patterns": [],
+      "fields": { "case_number": null, "document_type": null, "description": null, "file_input": null, "submit": null }
+    },
+    "filing_confirmation": {
+      "url_patterns": [],
+      "fields": { "reference": null, "filed_at": null }
+    }
+  }
+}

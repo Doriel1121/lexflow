@@ -151,6 +151,19 @@ export default function AdminAIUsage() {
     [data],
   );
 
+  const statusLabel = (value: string) => {
+    switch (value) {
+      case "success":
+        return t("adminAIUsage.statusSuccess");
+      case "error":
+        return t("adminAIUsage.statusError");
+      case "timeout":
+        return t("adminAIUsage.statusTimeout");
+      default:
+        return value;
+    }
+  };
+
   const summary = data?.summary;
   const rows: AIUsageBreakdownRow[] = data?.breakdown || [];
   const successRate = summary?.total_calls
@@ -200,20 +213,19 @@ export default function AdminAIUsage() {
           <select
             value={days}
             onChange={(event) => setDays(Number(event.target.value))}
+            aria-label={t("adminAIUsage.timeRange")}
             className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
           >
             {DAY_OPTIONS.map((option) => (
               <option key={option} value={option}>
-                {t("adminAIUsage.lastDays", {
-                  count: option,
-                  defaultValue: `Last ${option} days`,
-                })}
+                {t("adminAIUsage.lastDays", { count: option })}
               </option>
             ))}
           </select>
           <select
             value={provider}
             onChange={(event) => setProvider(event.target.value)}
+            aria-label={t("adminAIUsage.thProvider")}
             className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
           >
             <option value="">{t("adminAIUsage.allProviders", { defaultValue: "All providers" })}</option>
@@ -226,6 +238,7 @@ export default function AdminAIUsage() {
           <select
             value={taskType}
             onChange={(event) => setTaskType(event.target.value)}
+            aria-label={t("adminAIUsage.thTask")}
             className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
           >
             <option value="">{t("adminAIUsage.allTasks", { defaultValue: "All tasks" })}</option>
@@ -238,6 +251,7 @@ export default function AdminAIUsage() {
           <select
             value={status}
             onChange={(event) => setStatus(event.target.value)}
+            aria-label={t("adminAIUsage.thStatus")}
             className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
           >
             <option value="">{t("adminAIUsage.allStatuses", { defaultValue: "All statuses" })}</option>
@@ -259,10 +273,7 @@ export default function AdminAIUsage() {
         <StatCard
           label={t("adminAIUsage.totalCalls", { defaultValue: "Total calls" })}
           value={formatNumber(summary?.total_calls)}
-          subtext={t("adminAIUsage.lastDays", {
-            count: days,
-            defaultValue: `Last ${days} days`,
-          })}
+          subtext={t("adminAIUsage.lastDays", { count: days })}
           icon={Activity}
           tone="blue"
         />
@@ -271,7 +282,6 @@ export default function AdminAIUsage() {
           value={`${successRate}%`}
           subtext={t("adminAIUsage.successfulCalls", {
             count: summary?.success_calls || 0,
-            defaultValue: `${formatNumber(summary?.success_calls)} successful calls`,
           })}
           icon={CheckCircle2}
           tone="emerald"
@@ -374,7 +384,7 @@ export default function AdminAIUsage() {
                   <td className="px-5 py-3 text-slate-600 max-w-[220px] truncate">{row.model || "—"}</td>
                   <td className="px-5 py-3">
                     <span className={cn("inline-flex rounded-full border px-2 py-0.5 text-xs font-semibold", statusClasses(row.status))}>
-                      {row.status}
+                      {statusLabel(row.status)}
                     </span>
                   </td>
                   <td className="px-5 py-3 text-end tabular-nums font-semibold text-slate-800">{formatNumber(row.calls)}</td>

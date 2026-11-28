@@ -5,7 +5,6 @@ case status, and activity level.
 
 import logging
 from datetime import datetime, timedelta
-from typing import Optional
 
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -82,14 +81,17 @@ class PriorityEngine:
             select(Deadline.deadline_date).where(
                 Deadline.case_id == case_id,
                 Deadline.is_completed == False,
+                Deadline.status != "dismissed",
             ).order_by(Deadline.deadline_date.asc()).limit(1)
         )
         row = result.first()
         if not row:
             return 0.0
 
-        nearest_date = row[0]
-        now = datetime.utcnow()
+        from app.core.timeutil import as_utc, utcnow
+
+        nearest_date = as_utc(row[0])
+        now = utcnow()
 
         if nearest_date <= now:
             # Overdue — maximum urgency

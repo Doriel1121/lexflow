@@ -1,8 +1,11 @@
 import { useState, useEffect } from "react";
-import { useTranslation } from "react-i18next";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Trans, useTranslation } from "react-i18next";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { UserPlus, Loader2, KeyRound } from "lucide-react";
 import api from "../../services/api";
+import { getApiErrorMessage } from "../../lib/apiError";
+import { MIN_PASSWORD_LENGTH } from "../../lib/passwordPolicy";
+import { LegalFooterLinks } from "../../components/LegalFooterLinks";
 
 export default function AcceptInvite() {
   const [searchParams] = useSearchParams();
@@ -13,24 +16,30 @@ export default function AcceptInvite() {
   const [fullName, setFullName] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [acceptTerms, setAcceptTerms] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!token) {
-      setError("Invalid invitation link. No token found in URL.");
+      setError(t("invite.noToken"));
     }
-  }, [token]);
+  }, [token, t]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (password !== confirmPassword) {
-      setError("Passwords do not match");
+      setError(t("auth.passwordsDoNotMatch"));
       return;
     }
 
-    if (password.length < 8) {
-      setError("Password must be at least 8 characters long");
+    if (password.length < MIN_PASSWORD_LENGTH) {
+      setError(t("auth.passwordTooShort", { count: MIN_PASSWORD_LENGTH }));
+      return;
+    }
+
+    if (!acceptTerms) {
+      setError(t("auth.mustAcceptTerms"));
       return;
     }
 
@@ -43,23 +52,13 @@ export default function AcceptInvite() {
         token,
         password,
         full_name: fullName,
+        accept_terms: acceptTerms,
       });
 
-      // Redirect to login page with success message
-      navigate(
-        "/login?message=Account created successfully. You can now log in.",
-      );
-    } catch (err: any) {
-      const detail = err.response?.data?.detail;
-      if (typeof detail === "string") {
-        setError(detail);
-      } else if (Array.isArray(detail)) {
-        setError(detail.map((d: any) => d.msg).join(", "));
-      } else {
-        setError(
-          "Failed to accept invitation. The link may have expired or is invalid.",
-        );
-      }
+      // Redirect to login page with a localized success notice
+      navigate("/login?invited=1", { replace: true });
+    } catch (err) {
+      setError(getApiErrorMessage(err, t("invite.failed")));
     } finally {
       setLoading(false);
     }
@@ -73,14 +72,14 @@ export default function AcceptInvite() {
             <UserPlus className="h-6 w-6" />
           </div>
           <h2 className="text-2xl font-bold text-slate-900 mb-2">
-            Invalid Link
+            {t("invite.invalidLinkTitle")}
           </h2>
-          <p className="text-slate-500 mb-6">{error}</p>
+          <p className="text-slate-600 mb-6">{error}</p>
           <button
             onClick={() => navigate("/login")}
             className="w-full bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold py-3 rounded-xl transition-colors"
           >
-            Return to Login
+            {t("invite.returnToLogin")}
           </button>
         </div>
       </div>
@@ -96,94 +95,119 @@ export default function AcceptInvite() {
             <UserPlus className="h-7 w-7" />
           </div>
           <h2 className="text-2xl font-serif font-bold text-slate-900">
-            Join Your Team
+            {t("invite.title")}
           </h2>
-          <p className="text-slate-500 mt-2">
-            You've been invited to join the workspace. Setup your password below
-            to gain access.
-          </p>
+          <p className="text-slate-600 mt-2">{t("invite.description")}</p>
         </div>
 
         {/* Form Body */}
         <div className="p-8 pt-6">
           <form onSubmit={handleSubmit} className="space-y-5">
             {error && (
-              <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700 font-medium">
+              <div role="alert" className="p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700 font-medium">
                 {error}
               </div>
             )}
 
             <div>
-              <label className="block text-sm font-semibold text-slate-700 mb-1.5">
-                Full Name
+              <label htmlFor="invite-name" className="block text-sm font-semibold text-slate-700 mb-1.5">
+                {t("auth.fullName")}
               </label>
               <div className="relative">
-                <div className="absolute inset-y-0 start-0 ps-3 flex items-center pointer-events-none text-slate-400">
+                <div className="absolute inset-y-0 start-0 ps-3 flex items-center pointer-events-none text-slate-500">
                   <UserPlus className="h-5 w-5" />
                 </div>
                 <input
+                  id="invite-name"
                   type="text"
                   required
+                  autoComplete="name"
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
-                  className="block w-full ps-10 pe-3 py-2.5 border border-slate-200 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-colors"
+                  className="block w-full ps-10 pe-3 py-2.5 border border-slate-200 rounded-xl text-slate-900 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-colors"
                   placeholder={t("auth.fullNamePlaceholder")}
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-sm font-semibold text-slate-700 mb-1.5">
-                New Password
+              <label htmlFor="invite-password" className="block text-sm font-semibold text-slate-700 mb-1.5">
+                {t("auth.newPassword")}
               </label>
               <div className="relative">
-                <div className="absolute inset-y-0 start-0 ps-3 flex items-center pointer-events-none text-slate-400">
+                <div className="absolute inset-y-0 start-0 ps-3 flex items-center pointer-events-none text-slate-500">
                   <KeyRound className="h-5 w-5" />
                 </div>
                 <input
+                  id="invite-password"
                   type="password"
                   required
+                  minLength={MIN_PASSWORD_LENGTH}
+                  autoComplete="new-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="block w-full ps-10 pe-3 py-2.5 border border-slate-200 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-colors"
+                  className="block w-full ps-10 pe-3 py-2.5 border border-slate-200 rounded-xl text-slate-900 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-colors"
                   placeholder={t("auth.passwordConfirmPlaceholder")}
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-sm font-semibold text-slate-700 mb-1.5">
-                Confirm Password
+              <label htmlFor="invite-confirm" className="block text-sm font-semibold text-slate-700 mb-1.5">
+                {t("auth.confirmNewPassword")}
               </label>
               <div className="relative">
-                <div className="absolute inset-y-0 start-0 ps-3 flex items-center pointer-events-none text-slate-400">
+                <div className="absolute inset-y-0 start-0 ps-3 flex items-center pointer-events-none text-slate-500">
                   <KeyRound className="h-5 w-5" />
                 </div>
                 <input
+                  id="invite-confirm"
                   type="password"
                   required
+                  autoComplete="new-password"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
-                  className="block w-full ps-10 pe-3 py-2.5 border border-slate-200 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-colors"
+                  className="block w-full ps-10 pe-3 py-2.5 border border-slate-200 rounded-xl text-slate-900 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-colors"
                   placeholder={t("auth.passwordRepeatPlaceholder")}
                 />
               </div>
             </div>
 
+            <div className="flex items-start gap-2">
+              <input
+                id="invite-accept-terms"
+                type="checkbox"
+                required
+                checked={acceptTerms}
+                onChange={(e) => setAcceptTerms(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-slate-400 text-indigo-600 focus:ring-indigo-500"
+              />
+              <label htmlFor="invite-accept-terms" className="text-sm text-slate-700 leading-snug">
+                <Trans
+                  i18nKey="auth.acceptTerms"
+                  components={{
+                    termsLink: <Link to="/terms" target="_blank" className="text-indigo-700 font-medium underline" />,
+                    privacyLink: <Link to="/privacy" target="_blank" className="text-indigo-700 font-medium underline" />,
+                  }}
+                />
+              </label>
+            </div>
+
             <button
               type="submit"
-              disabled={loading || !password || !confirmPassword || !fullName}
+              disabled={loading || !password || !confirmPassword || !fullName || !acceptTerms}
               className="w-full flex items-center justify-center gap-2 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-md shadow-indigo-600/20 mt-6"
             >
               {loading ? (
                 <Loader2 className="h-5 w-5 animate-spin" />
               ) : (
-                "Accept Invitation & Create Account"
+                t("invite.submit")
               )}
             </button>
           </form>
         </div>
       </div>
+      <LegalFooterLinks className="mt-6" />
     </div>
   );
 }

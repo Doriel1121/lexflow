@@ -128,11 +128,8 @@ export default function AdminAuditLogs() {
               defaultValue: "Anonymized system-wide activity log",
             })}
             {total > 0 && (
-              <span className="ml-2 text-slate-400">
-                {t("superAdminAudit.totalRecords", {
-                  count: total,
-                  defaultValue: `· ${total.toLocaleString()} total records`,
-                })}
+              <span className="ms-2 text-slate-400">
+                {t("superAdminAudit.totalRecords", { count: total })}
               </span>
             )}
           </p>
@@ -140,12 +137,13 @@ export default function AdminAuditLogs() {
 
         {/* Event type filter */}
         <div className="flex items-center gap-2">
-          <Filter className="h-4 w-4 text-slate-400" />
+          <Filter className="h-4 w-4 text-slate-400" aria-hidden="true" />
           <select
             value={eventFilter}
             onChange={(e) => {
               setEventFilter(e.target.value);
             }}
+            aria-label={t("superAdminAudit.method")}
             className="text-sm border border-slate-200 rounded-lg px-3 py-2 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
           >
             <option value="">{t("superAdminAudit.allEvents", { defaultValue: "All events" })}</option>
@@ -175,7 +173,8 @@ export default function AdminAuditLogs() {
             <Search className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
             <input
               type="text"
-              placeholder={t("superAdminAudit.searchPlaceholder", { defaultValue: "Search event, resource, path or IP..." })}
+              placeholder={t("superAdminAudit.searchPlaceholder")}
+              aria-label={t("superAdminAudit.searchPlaceholder")}
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className="w-full ps-9 pe-4 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-700 transition-all"
@@ -250,7 +249,7 @@ export default function AdminAuditLogs() {
                         </span>
                       </div>
                       {log.resource_type && (
-                        <span className="text-[10px] text-slate-400 ms-[18px]">
+                        <span className="text-xs text-slate-400 ms-[18px]">
                           {log.resource_type}
                         </span>
                       )}
@@ -259,7 +258,7 @@ export default function AdminAuditLogs() {
                       {log.http_method ? (
                         <span
                           className={cn(
-                            "text-[10px] font-bold px-1.5 py-0.5 rounded uppercase",
+                            "text-xs font-bold px-1.5 py-0.5 rounded uppercase",
                             methodColor(log.http_method),
                           )}
                         >

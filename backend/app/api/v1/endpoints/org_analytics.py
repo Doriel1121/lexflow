@@ -4,7 +4,7 @@ Org Analytics API — organization-scoped employee and performance analytics.
 All endpoints require org_admin role and are scoped to the current user's organization.
 """
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import get_db, get_current_org, RoleChecker

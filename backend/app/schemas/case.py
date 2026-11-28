@@ -1,7 +1,6 @@
 from typing import List, Optional
 from datetime import datetime
 from pydantic import BaseModel, field_validator
-from app.db.models.case import CaseStatus
 
 class CaseNoteBase(BaseModel):
     content: str

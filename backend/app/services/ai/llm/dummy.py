@@ -1,5 +1,5 @@
 from .base import LLMService
-from typing import List, Dict, Any
+from typing import List, Dict
 
 class DummyLLMService(LLMService):
     async def summarize_text(self, text: str, max_length: int = 150) -> str:

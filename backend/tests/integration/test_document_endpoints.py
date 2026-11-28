@@ -8,11 +8,26 @@ from app.db.models.document import Document as DBDocument
 from app.core.security import get_password_hash
 
 
+async def _org(db_session):
+    """Every tenant-data test needs a firm (org-less users are rejected)."""
+    import uuid
+
+    from app.db.models.organization import Organization
+
+    org = Organization(name="Test Firm", slug=f"firm-{uuid.uuid4().hex[:10]}", is_active=True)
+    db_session.add(org)
+    await db_session.flush()
+    return org
+
+
+
 @pytest.mark.asyncio
 async def test_get_document_text_endpoint(client: AsyncClient, db_session: AsyncSession):
+    org = await _org(db_session)
     """Test GET /documents/{id}/text endpoint returns OCR text with metadata."""
     # Create test user
     user = DBUser(
+        organization_id=org.id,
         email="test@example.com",
         hashed_password=get_password_hash("testpass"),
         full_name="Test User",
@@ -24,13 +39,14 @@ async def test_get_document_text_endpoint(client: AsyncClient, db_session: Async
     await db_session.refresh(user)
     
     # Create test client
-    test_client = DBClient(name="Test Client")
+    test_client = DBClient(name="Test Client", organization_id=org.id)
     db_session.add(test_client)
     await db_session.commit()
     await db_session.refresh(test_client)
     
     # Create test case
     case = DBCase(
+        organization_id=org.id,
         title="Test Case",
         description="Test case description",
         status="OPEN",
@@ -43,6 +59,7 @@ async def test_get_document_text_endpoint(client: AsyncClient, db_session: Async
     
     # Create test document with OCR data
     document = DBDocument(
+        organization_id=org.id,
         filename="test_document.pdf",
         s3_url="http://storage.local/test_document.pdf",
         case_id=case.id,
@@ -58,7 +75,7 @@ async def test_get_document_text_endpoint(client: AsyncClient, db_session: Async
     
     # Login to get token
     login_response = await client.post(
-        "/token",
+        "/v1/auth/login",
         data={"username": "test@example.com", "password": "testpass"}
     )
     assert login_response.status_code == 200
@@ -81,9 +98,11 @@ async def test_get_document_text_endpoint(client: AsyncClient, db_session: Async
 
 @pytest.mark.asyncio
 async def test_get_document_text_not_found(client: AsyncClient, db_session: AsyncSession):
+    org = await _org(db_session)
     """Test GET /documents/{id}/text returns 404 for non-existent document."""
     # Create test user
     user = DBUser(
+        organization_id=org.id,
         email="test2@example.com",
         hashed_password=get_password_hash("testpass"),
         full_name="Test User 2",
@@ -95,7 +114,7 @@ async def test_get_document_text_not_found(client: AsyncClient, db_session: Asyn
     
     # Login
     login_response = await client.post(
-        "/token",
+        "/v1/auth/login",
         data={"username": "test2@example.com", "password": "testpass"}
     )
     token = login_response.json()["access_token"]
@@ -112,9 +131,11 @@ async def test_get_document_text_not_found(client: AsyncClient, db_session: Asyn
 
 @pytest.mark.asyncio
 async def test_get_document_text_no_content(client: AsyncClient, db_session: AsyncSession):
+    org = await _org(db_session)
     """Test GET /documents/{id}/text returns 404 when document has no OCR content."""
     # Create test user
     user = DBUser(
+        organization_id=org.id,
         email="test3@example.com",
         hashed_password=get_password_hash("testpass"),
         full_name="Test User 3",
@@ -126,13 +147,14 @@ async def test_get_document_text_no_content(client: AsyncClient, db_session: Asy
     await db_session.refresh(user)
     
     # Create test client
-    test_client = DBClient(name="Test Client 3")
+    test_client = DBClient(name="Test Client 3", organization_id=org.id)
     db_session.add(test_client)
     await db_session.commit()
     await db_session.refresh(test_client)
     
     # Create test case
     case = DBCase(
+        organization_id=org.id,
         title="Test Case 3",
         description="Test case",
         status="OPEN",
@@ -145,6 +167,7 @@ async def test_get_document_text_no_content(client: AsyncClient, db_session: Asy
     
     # Create document without content
     document = DBDocument(
+        organization_id=org.id,
         filename="empty_doc.pdf",
         s3_url="http://storage.local/empty_doc.pdf",
         case_id=case.id,
@@ -159,7 +182,7 @@ async def test_get_document_text_no_content(client: AsyncClient, db_session: Asy
     
     # Login
     login_response = await client.post(
-        "/token",
+        "/v1/auth/login",
         data={"username": "test3@example.com", "password": "testpass"}
     )
     token = login_response.json()["access_token"]
@@ -184,9 +207,11 @@ async def test_get_document_text_unauthorized(client: AsyncClient):
 # RBAC-specific scenarios
 @pytest.mark.asyncio
 async def test_viewer_cannot_add_tag(client: AsyncClient, db_session: AsyncSession):
+    org = await _org(db_session)
     """Viewer users should receive 403 when trying to modify a document."""
     # create viewer user
     viewer = DBUser(
+        organization_id=org.id,
         email="viewer@example.com",
         hashed_password=get_password_hash("blah"),
         full_name="Viewer",
@@ -199,6 +224,7 @@ async def test_viewer_cannot_add_tag(client: AsyncClient, db_session: AsyncSessi
 
     # create a document belonging to the viewer
     doc = DBDocument(
+        organization_id=org.id,
         filename="foo.pdf",
         s3_url="http://x",
         uploaded_by_user_id=viewer.id,
@@ -209,7 +235,7 @@ async def test_viewer_cannot_add_tag(client: AsyncClient, db_session: AsyncSessi
     await db_session.refresh(doc)
 
     # login viewer
-    login = await client.post("/token", data={"username":"viewer@example.com","password":"blah"})
+    login = await client.post("/v1/auth/login", data={"username":"viewer@example.com","password":"blah"})
     token = login.json()["access_token"]
 
     res = await client.post(

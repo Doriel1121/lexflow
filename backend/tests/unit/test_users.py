@@ -6,13 +6,21 @@ from app.db.models.user import User as DBUser
 from app.schemas.user import UserCreate
 
 @pytest.mark.asyncio
-async def test_create_user(client: AsyncClient, db_session: AsyncSession):
+async def test_create_user(client: AsyncClient, db_session: AsyncSession, make_user):
+    from app.db.models.user import UserRole
+    from tests.conftest import auth_headers
+
     user_data = {
         "email": "test@example.com",
         "password": "testpassword",
         "full_name": "Test User"
     }
-    response = await client.post("/v1/users/", json=user_data)
+    # User creation is a platform-admin operation.
+    anonymous = await client.post("/v1/users/", json=user_data)
+    assert anonymous.status_code == 401
+
+    admin = await make_user(None, UserRole.ADMIN, is_superuser=True)
+    response = await client.post("/v1/users/", json=user_data, headers=auth_headers(admin))
     assert response.status_code == 201
     created_user = response.json()
     assert created_user["email"] == user_data["email"]
@@ -45,7 +53,7 @@ async def test_get_users(client: AsyncClient, db_session: AsyncSession):
     await db_session.refresh(superuser)
 
     token_response = await client.post(
-        "/token",
+        "/v1/auth/login",
         data={"username": superuser.email, "password": superuser_password}
     )
     assert token_response.status_code == 200
@@ -75,7 +83,7 @@ async def test_get_current_user_me(client: AsyncClient, db_session: AsyncSession
     await db_session.refresh(user)
 
     token_response = await client.post(
-        "/token",
+        "/v1/auth/login",
         data={"username": user.email, "password": test_password}
     )
     assert token_response.status_code == 200
@@ -100,7 +108,7 @@ async def test_update_user(client: AsyncClient, db_session: AsyncSession):
     await db_session.refresh(superuser)
 
     token_response = await client.post(
-        "/token",
+        "/v1/auth/login",
         data={"username": superuser.email, "password": superuser_password}
     )
     assert token_response.status_code == 200
@@ -140,7 +148,7 @@ async def test_delete_user(client: AsyncClient, db_session: AsyncSession):
     await db_session.refresh(superuser)
 
     token_response = await client.post(
-        "/token",
+        "/v1/auth/login",
         data={"username": superuser.email, "password": superuser_password}
     )
     assert token_response.status_code == 200
@@ -155,7 +163,10 @@ async def test_delete_user(client: AsyncClient, db_session: AsyncSession):
         f"/v1/users/{user_to_delete.id}",
         headers={"Authorization": f"Bearer {token}"}
     )
-    assert response.status_code == 204
+    # Users are deactivated, never hard-deleted (audit history must survive).
+    assert response.status_code == 200
 
     db_user = await db_session.get(DBUser, user_to_delete.id)
-    assert db_user is None
+    assert db_user is not None
+    assert db_user.is_active is False
+    assert db_user.deactivated_at is not None

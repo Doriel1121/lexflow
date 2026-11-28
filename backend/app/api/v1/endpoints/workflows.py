@@ -10,7 +10,6 @@ from app.core.dependencies import RoleChecker, get_current_org, get_db
 from app.core.legal_workflow_constants import (
     CourtBundleStatus,
     LegalDraftStatus,
-    WorkflowActorType,
     WorkflowStatus as WFStatus,
 )
 from app.crud.legal_workflow import legal_workflow_crud
@@ -31,7 +30,6 @@ from app.schemas.legal_workflow import (
     LegalWorkflowCreate,
     LegalWorkflowDetail,
     WorkflowEvent,
-    WorkflowEventCreate,
 )
 from app.services.workflow_engine import workflow_engine
 from app.workers.workflow_tasks import run_ai_drafting_step, run_bundle_assembly_step, start_workflow_task
@@ -497,10 +495,23 @@ async def download_bundle(
     if not artifact:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artifact record not found")
 
+    # Never hand out the stored reference: mint a short-lived URL per request.
+    from app.core.config import settings
+    from app.services.storage import storage_service
+
+    key = storage_service.key_from_reference(artifact.storage_url)
+    if not key:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artifact file not available")
+    url = await storage_service.presigned_url(
+        key, filename=artifact.filename or "bundle.pdf", disposition="attachment", ttl=settings.SIGNED_URL_TTL_SECONDS
+    )
+    if url is None:
+        raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="Bundle download requires object storage")
     return {
-        "download_url": artifact.storage_url,
+        "download_url": url,
         "filename": artifact.filename,
         "size_bytes": artifact.size_bytes,
+        "expires_in": settings.SIGNED_URL_TTL_SECONDS,
     }
 
 
@@ -542,3 +553,279 @@ async def get_bundle_chunks(
         }
         for item in items
     ]
+
+
+# =============================================================================
+# Court Filing Copilot (נט המשפט): start from a document, exhibits, checklist,
+# filing record, per-volume download
+# =============================================================================
+from datetime import datetime as _dt  # noqa: E402
+
+from app.services import court_filing  # noqa: E402
+
+_LAWYER_ROLES = [UserRole.ADMIN, UserRole.ORG_ADMIN, UserRole.LAWYER]
+_PREPARER_ROLES = [UserRole.ADMIN, UserRole.ORG_ADMIN, UserRole.LAWYER, UserRole.ASSISTANT]
+
+
+class StartFromDocumentRequest(BaseModel):
+    document_id: int
+    response_type: str = "notice_to_court"
+    case_id: Optional[int] = None
+    instructions: Optional[str] = None
+
+
+class ExhibitSpec(BaseModel):
+    document_id: int
+    label: Optional[str] = None
+
+
+class ExhibitsUpdate(BaseModel):
+    exhibits: List[ExhibitSpec]
+
+
+class MarkFiledRequest(BaseModel):
+    reference: Optional[str] = None
+    filed_at: Optional[_dt] = None
+    notes: Optional[str] = None
+    deadline_ids: List[int] = []
+
+
+async def _workflow_or_404(db: AsyncSession, workflow_id: int, organization_id: int):
+    workflow = await legal_workflow_crud.get_workflow(db, workflow_id, organization_id)
+    if not workflow:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workflow not found")
+    return workflow
+
+
+@router.post("/workflows/from-document", response_model=LegalWorkflowDetail, status_code=status.HTTP_201_CREATED)
+async def start_from_document(
+    body: StartFromDocumentRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: DBUser = Depends(RoleChecker(_PREPARER_ROLES)),
+    org_id: int | None = Depends(get_current_org),
+):
+    """'Prepare response' on a court document: link it to its case, create the workflow with
+    the response type, and start it (the AI draft follows once the document is processed)."""
+    from app.core.legal_workflow_constants import ResponseType
+    from app.db.models.case import Case
+    from app.db.models.document import Document
+
+    organization_id = _require_org(org_id)
+    valid_types = {t.value for t in ResponseType}
+    if body.response_type not in valid_types:
+        raise HTTPException(status_code=422, detail=f"response_type must be one of {sorted(valid_types)}")
+    doc = await db.get(Document, body.document_id)
+    if not doc or doc.organization_id != organization_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    case_id = body.case_id or doc.case_id
+    if not case_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Choose the case this response belongs to")
+    case = await db.get(Case, case_id)
+    if not case or case.organization_id != organization_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Case not found")
+    if not doc.case_id:
+        doc.case_id = case_id  # the court document now belongs to the case
+    # Its court case number now routes future documents and hearings to this case.
+    from app.db.models.document_metadata import DocumentMetadata
+    from app.services import court_links
+
+    stored_numbers = (
+        await db.execute(select(DocumentMetadata.case_numbers).where(DocumentMetadata.document_id == doc.id))
+    ).scalar()
+    # The text's own form keeps the court prefix ('ת"א 34567-08-26'); AI metadata often drops it.
+    numbers = court_links.numbers_in((doc.content or "")[:4000]) or list(stored_numbers or [])
+    await court_links.link_numbers_to_case(db, organization_id, case_id, numbers)
+    if numbers:
+        metadata_hint = court_links.normalize_number(numbers[0])
+    else:
+        metadata_hint = ""
+
+    metadata: Dict[str, Any] = {"response_type": body.response_type}
+    if metadata_hint:
+        metadata["case_number"] = metadata_hint
+    if body.instructions:
+        metadata["drafting_instructions"] = body.instructions.strip()[:4000]
+    workflow = await workflow_engine.create_workflow(
+        db,
+        LegalWorkflowCreate(case_id=case_id, source_document_id=doc.id, metadata=metadata),
+        created_by_user_id=current_user.id,
+        organization_id=organization_id,
+    )
+    await workflow_engine.start_workflow(db, workflow.id, organization_id, actor_user_id=current_user.id)
+    safe_task_delay(start_workflow_task, workflow_id=workflow.id, organization_id=organization_id)
+    workflow = await legal_workflow_crud.get_workflow(db, workflow.id, organization_id)
+    return _workflow_detail(workflow)
+
+
+async def _exhibits_view(db: AsyncSession, workflow) -> Dict[str, Any]:
+    from app.services.legal_drafting import extract_exhibit_references
+
+    documents = await court_filing.case_documents(db, workflow)
+    by_id = {d.id: d for d in documents}
+    meta = workflow.metadata_json or {}
+    draft = await court_filing.approved_draft(db, workflow)
+    if draft is None and workflow.active_draft_id:
+        draft = await db.get(DBLegalDraft, workflow.active_draft_id)
+    references = extract_exhibit_references((draft.content_text if draft else "") or "") or meta.get(
+        "exhibit_references", []
+    )
+    chosen = []
+    for number, spec in enumerate(meta.get("exhibits") or [], start=1):
+        doc = by_id.get(spec.get("document_id"))
+        chosen.append({
+            "number": number,
+            "document_id": spec.get("document_id"),
+            "label": spec.get("label") or "",
+            "filename": doc.filename if doc else None,
+            "missing": doc is None,
+        })
+    return {
+        "exhibits": chosen,
+        "references": references,
+        "suggestions": court_filing.suggest_exhibits(references, documents),
+        "candidates": [
+            {
+                "id": d.id,
+                "filename": d.filename,
+                "classification": d.classification,
+                "page_count": d.page_count,
+                "created_at": d.created_at,
+                "is_source": d.id == workflow.source_document_id,
+            }
+            for d in documents
+        ],
+    }
+
+
+@router.get("/workflows/{workflow_id}/exhibits")
+async def get_exhibits(
+    workflow_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: DBUser = Depends(RoleChecker(list(UserRole))),
+    org_id: int | None = Depends(get_current_org),
+):
+    """Chosen exhibits, the 'נספח N' references in the draft, suggestions and candidates."""
+    workflow = await _workflow_or_404(db, workflow_id, _require_org(org_id))
+    return await _exhibits_view(db, workflow)
+
+
+@router.put("/workflows/{workflow_id}/exhibits")
+async def update_exhibits(
+    workflow_id: int,
+    body: ExhibitsUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: DBUser = Depends(RoleChecker(_PREPARER_ROLES)),
+    org_id: int | None = Depends(get_current_org),
+):
+    """Set the exhibits in order (נספח 1, 2, ...). Only documents of this case may be chosen."""
+    organization_id = _require_org(org_id)
+    workflow = await _workflow_or_404(db, workflow_id, organization_id)
+    if workflow.status in {WFStatus.SUBMITTED.value, WFStatus.CANCELLED.value, WFStatus.ARCHIVED.value}:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This filing is closed")
+    allowed = {d.id for d in await court_filing.case_documents(db, workflow)}
+    seen: set = set()
+    exhibits = []
+    for spec in body.exhibits[:200]:
+        if spec.document_id not in allowed:
+            raise HTTPException(status_code=422, detail=f"Document {spec.document_id} is not in this case")
+        if spec.document_id in seen:
+            raise HTTPException(status_code=422, detail=f"Document {spec.document_id} is listed twice")
+        seen.add(spec.document_id)
+        exhibits.append({"document_id": spec.document_id, "label": (spec.label or "").strip()[:200]})
+    meta = dict(workflow.metadata_json or {})
+    meta["exhibits"] = exhibits
+    meta["exhibits_updated_at"] = _dt.utcnow().isoformat()
+    workflow.metadata_json = meta
+    await db.commit()
+    workflow = await _workflow_or_404(db, workflow_id, organization_id)
+    return await _exhibits_view(db, workflow)
+
+
+@router.get("/workflows/{workflow_id}/filing-checklist")
+async def filing_checklist(
+    workflow_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: DBUser = Depends(RoleChecker(list(UserRole))),
+    org_id: int | None = Depends(get_current_org),
+):
+    """Pre-filing checks before uploading to נט המשפט, plus the deadlines this filing may close."""
+    workflow = await _workflow_or_404(db, workflow_id, _require_org(org_id))
+    result = await court_filing.build_checklist(db, workflow)
+    result["deadlines"] = [
+        {
+            "id": d.id,
+            "date": d.deadline_date,
+            "type": getattr(d.deadline_type, "value", d.deadline_type),
+            "description": d.description,
+            "status": d.status,
+        }
+        for d in await court_filing.open_deadlines(db, workflow)
+    ]
+    result["filing"] = (workflow.metadata_json or {}).get("filing")
+    return result
+
+
+@router.post("/workflows/{workflow_id}/mark-filed", response_model=LegalWorkflowDetail)
+async def mark_filed(
+    workflow_id: int,
+    body: MarkFiledRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: DBUser = Depends(RoleChecker(_LAWYER_ROLES)),
+    org_id: int | None = Depends(get_current_org),
+):
+    """Record the filing in נט המשפט: reference, date, deadlines it satisfied. Refused while the
+    pre-filing checklist has errors."""
+    organization_id = _require_org(org_id)
+    workflow = await _workflow_or_404(db, workflow_id, organization_id)
+    checklist = await court_filing.build_checklist(db, workflow)
+    if not checklist["ready"]:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "checklist_errors", "items": [i for i in checklist["items"] if i["status"] == "error"]},
+        )
+    try:
+        await court_filing.mark_filed(
+            db, workflow, user_id=current_user.id, filed_at=body.filed_at, reference=body.reference or "",
+            notes=body.notes or "", deadline_ids=body.deadline_ids,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    return _workflow_detail(await _workflow_or_404(db, workflow_id, organization_id))
+
+
+@router.get("/bundles/{bundle_id}/volumes/{item_id}/download")
+async def download_bundle_volume(
+    bundle_id: int,
+    item_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: DBUser = Depends(RoleChecker(list(UserRole))),
+    org_id: int | None = Depends(get_current_org),
+):
+    """Signed URL for one volume ('<title> - חלק 2 מתוך 3.pdf') — what gets uploaded."""
+    from app.core.config import settings
+    from app.services.storage import storage_service
+
+    organization_id = _require_org(org_id)
+    bundle = (
+        await db.execute(
+            select(DBCourtBundle).where(DBCourtBundle.id == bundle_id, DBCourtBundle.organization_id == organization_id)
+        )
+    ).scalars().first()
+    if not bundle:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Bundle not found")
+    item = (
+        await db.execute(
+            select(DBCourtBundleItem).where(DBCourtBundleItem.id == item_id, DBCourtBundleItem.bundle_id == bundle_id)
+        )
+    ).scalars().first()
+    artifact = await db.get(DBLegalArtifact, item.artifact_id) if item and item.artifact_id else None
+    key = storage_service.key_from_reference(artifact.storage_url) if artifact else None
+    if not key:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Volume not found")
+    url = await storage_service.presigned_url(
+        key, filename=artifact.filename or "volume.pdf", disposition="attachment", ttl=settings.SIGNED_URL_TTL_SECONDS
+    )
+    if url is None:
+        raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="Download requires object storage")
+    return {"download_url": url, "filename": artifact.filename, "size_bytes": artifact.size_bytes,
+            "expires_in": settings.SIGNED_URL_TTL_SECONDS}

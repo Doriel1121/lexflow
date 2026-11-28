@@ -5,6 +5,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Underline from "@tiptap/extension-underline";
@@ -26,34 +27,39 @@ interface Props {
 }
 
 function EditorToolbar({ editor }: { editor: any }) {
+  const { t } = useTranslation();
   if (!editor) return null;
   return (
-    <div className="flex flex-wrap items-center gap-0.5 px-2 py-1.5 border-b border-slate-100">
+    <div
+      role="toolbar"
+      aria-label={t("workflows.editor.toolbar")}
+      className="flex flex-wrap items-center gap-0.5 px-2 py-1.5 border-b border-slate-100"
+    >
       {[
         {
           label: "B",
-          title: "Bold",
+          title: t("workflows.editor.bold"),
           action: () => editor.chain().focus().toggleBold().run(),
           active: editor.isActive("bold"),
           cls: "font-bold",
         },
         {
           label: "I",
-          title: "Italic",
+          title: t("workflows.editor.italic"),
           action: () => editor.chain().focus().toggleItalic().run(),
           active: editor.isActive("italic"),
           cls: "italic",
         },
         {
           label: "U",
-          title: "Underline",
+          title: t("workflows.editor.underline"),
           action: () => editor.chain().focus().toggleUnderline().run(),
           active: editor.isActive("underline"),
           cls: "underline",
         },
         {
           label: "H1",
-          title: "Heading 1",
+          title: t("workflows.editor.heading1"),
           action: () =>
             editor.chain().focus().toggleHeading({ level: 1 }).run(),
           active: editor.isActive("heading", { level: 1 }),
@@ -61,7 +67,7 @@ function EditorToolbar({ editor }: { editor: any }) {
         },
         {
           label: "H2",
-          title: "Heading 2",
+          title: t("workflows.editor.heading2"),
           action: () =>
             editor.chain().focus().toggleHeading({ level: 2 }).run(),
           active: editor.isActive("heading", { level: 2 }),
@@ -69,28 +75,28 @@ function EditorToolbar({ editor }: { editor: any }) {
         },
         {
           label: "¶",
-          title: "Paragraph",
+          title: t("workflows.editor.paragraph"),
           action: () => editor.chain().focus().setParagraph().run(),
           active: editor.isActive("paragraph"),
           cls: "",
         },
         {
           label: "•",
-          title: "Bullet list",
+          title: t("workflows.editor.bulletList"),
           action: () => editor.chain().focus().toggleBulletList().run(),
           active: editor.isActive("bulletList"),
           cls: "",
         },
         {
           label: "1.",
-          title: "Ordered list",
+          title: t("workflows.editor.orderedList"),
           action: () => editor.chain().focus().toggleOrderedList().run(),
           active: editor.isActive("orderedList"),
           cls: "",
         },
         {
           label: "«»",
-          title: "Blockquote",
+          title: t("workflows.editor.blockquote"),
           action: () => editor.chain().focus().toggleBlockquote().run(),
           active: editor.isActive("blockquote"),
           cls: "",
@@ -98,8 +104,11 @@ function EditorToolbar({ editor }: { editor: any }) {
       ].map((btn) => (
         <button
           key={btn.title}
+          type="button"
           onClick={btn.action}
           title={btn.title}
+          aria-label={btn.title}
+          aria-pressed={btn.active}
           className={`w-7 h-7 rounded text-xs transition-colors ${btn.cls} ${
             btn.active
               ? "bg-slate-700 text-white"
@@ -120,6 +129,7 @@ export function DraftEditorPane({
   onRequestRevision,
   onSaved,
 }: Props) {
+  const { t } = useTranslation();
   const [saveStatus, setSaveStatus] = useState<"saved" | "saving" | "unsaved">(
     "saved"
   );
@@ -140,7 +150,7 @@ export function DraftEditorPane({
       TextAlign.configure({ types: ["heading", "paragraph"] }),
       Link.configure({ openOnClick: false }),
       Placeholder.configure({
-        placeholder: "Draft content will appear here…",
+        placeholder: t("workflows.editor.placeholder"),
       }),
     ],
     content: draft?.content_json ?? "",
@@ -186,6 +196,18 @@ export function DraftEditorPane({
     editor.setEditable(canEdit);
   }, [draft?.id, draft?.content_json, canEdit, editor]);
 
+  // Warn before leaving the page while edits are not yet saved.
+  useEffect(() => {
+    if (saveStatus === "saved") return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      // Required for Chrome/Edge to show the native prompt.
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [saveStatus]);
+
   const handleApprove = useCallback(async () => {
     if (!draft) return;
     setApproving(true);
@@ -207,8 +229,9 @@ export function DraftEditorPane({
 
   if (!draft) {
     return (
-      <div className="flex flex-col h-full items-center justify-center text-slate-400 bg-slate-50 rounded-xl border border-slate-200">
+      <div className="flex flex-col h-full items-center justify-center text-slate-600 bg-slate-50 rounded-xl border border-slate-200">
         <svg
+          aria-hidden="true"
           className="w-12 h-12 mb-3 opacity-40"
           fill="none"
           stroke="currentColor"
@@ -221,10 +244,8 @@ export function DraftEditorPane({
             d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"
           />
         </svg>
-        <p className="text-sm font-medium">No draft yet</p>
-        <p className="text-xs mt-1">
-          Start the workflow to generate an AI draft.
-        </p>
+        <p className="text-sm font-medium">{t("workflows.editor.noDraft")}</p>
+        <p className="text-xs mt-1">{t("workflows.editor.noDraftHint")}</p>
       </div>
     );
   }
@@ -234,10 +255,10 @@ export function DraftEditorPane({
       {/* Header */}
       <div className="flex items-center justify-between px-4 py-2 border-b border-slate-100 bg-slate-50 flex-shrink-0">
         <div className="flex items-center gap-2">
-          <span className="text-sm font-medium text-slate-700 truncate max-w-xs">
+          <span className="text-sm font-medium text-slate-700 truncate max-w-xs" dir="auto">
             {draft.title}
           </span>
-          <span className="text-xs text-slate-400">v{draft.version}</span>
+          <span className="text-xs text-slate-600">v{draft.version}</span>
           <span
             className={`px-1.5 py-0.5 rounded text-xs font-medium ${
               draft.status === "APPROVED"
@@ -247,24 +268,25 @@ export function DraftEditorPane({
                 : "bg-amber-100 text-amber-700"
             }`}
           >
-            {draft.status.replace(/_/g, " ")}
+            {t(`workflows.draftStatus.${draft.status}`, { defaultValue: draft.status.replace(/_/g, " ") })}
           </span>
         </div>
         <div className="flex items-center gap-2">
           <span
+            role="status"
             className={`text-xs ${
               saveStatus === "saved"
-                ? "text-emerald-600"
+                ? "text-emerald-700"
                 : saveStatus === "saving"
-                ? "text-blue-500"
-                : "text-amber-500"
+                ? "text-blue-700"
+                : "text-amber-700"
             }`}
           >
             {saveStatus === "saved"
-              ? "✓ Saved"
+              ? t("workflows.editor.saved")
               : saveStatus === "saving"
-              ? "Saving…"
-              : "Unsaved"}
+              ? t("workflows.editor.saving")
+              : t("workflows.editor.unsaved")}
           </span>
         </div>
       </div>
@@ -277,6 +299,8 @@ export function DraftEditorPane({
         <EditorContent
           id="draft-editor"
           editor={editor}
+          aria-label={t("workflows.editor.label")}
+          dir="auto"
           className="prose prose-slate max-w-none p-4 min-h-full focus:outline-none [&_.ProseMirror]:outline-none [&_.ProseMirror]:min-h-full"
         />
       </div>
@@ -286,27 +310,33 @@ export function DraftEditorPane({
         <div className="flex-shrink-0 border-t border-slate-100 px-4 py-3 bg-slate-50">
           {revisionMode ? (
             <div className="flex flex-col gap-2">
+              <label htmlFor="revision-instructions" className="sr-only">
+                {t("workflows.editor.revisionLabel")}
+              </label>
               <textarea
                 id="revision-instructions"
+                dir="auto"
                 value={revisionInstructions}
                 onChange={(e) => setRevisionInstructions(e.target.value)}
-                placeholder="Describe what should be changed in the next draft…"
+                placeholder={t("workflows.editor.revisionPlaceholder")}
                 rows={3}
                 className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-blue-400"
               />
               <div className="flex gap-2 justify-end">
                 <button
+                  type="button"
                   onClick={() => setRevisionMode(false)}
                   className="px-3 py-1.5 rounded-lg text-sm text-slate-600 hover:bg-slate-200 transition-colors"
                 >
-                  Cancel
+                  {t("common.cancel")}
                 </button>
                 <button
                   id="submit-revision-btn"
+                  type="button"
                   onClick={handleRequestRevision}
                   className="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-sm font-medium hover:bg-amber-700 transition-colors"
                 >
-                  Request Revision
+                  {t("workflows.editor.requestRevision")}
                 </button>
               </div>
             </div>
@@ -314,18 +344,20 @@ export function DraftEditorPane({
             <div className="flex justify-between gap-2">
               <button
                 id="request-revision-btn"
+                type="button"
                 onClick={() => setRevisionMode(true)}
                 className="px-4 py-2 rounded-lg border border-slate-200 text-slate-600 text-sm font-medium hover:bg-slate-100 transition-colors"
               >
-                Request Revision
+                {t("workflows.editor.requestRevision")}
               </button>
               <button
                 id="approve-draft-btn"
+                type="button"
                 onClick={handleApprove}
                 disabled={approving}
                 className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
-                {approving ? "Approving…" : "✓ Approve Draft"}
+                {approving ? t("workflows.editor.approving") : t("workflows.editor.approve")}
               </button>
             </div>
           )}

@@ -1,12 +1,12 @@
 import React, { useState, useRef, useEffect } from "react";
-import { Search, Plus, LogOut, Settings, ChevronDown } from "lucide-react";
+import { Search, Plus, LogOut, Settings, ChevronDown, Menu } from "lucide-react";
 import { NotificationDropdown } from "../Notifications/NotificationDropdown";
 import { useAuth } from "../../context/AuthContext";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { LanguageSwitcher } from "../LanguageSwitcher";
 
-export function Header() {
+export function Header({ onMenuClick }: { onMenuClick?: () => void }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const { t } = useTranslation();
@@ -39,10 +39,10 @@ export function Header() {
   };
 
   const roleLabel = user?.role
-    ? (user.role as string) === "ORG_ADMIN"
-      ? "Org Admin"
-      : user.role.charAt(0).toUpperCase() + user.role.slice(1).toLowerCase()
-    : "User";
+    ? t(`roles.${user.role}`, {
+        defaultValue: user.role.charAt(0).toUpperCase() + user.role.slice(1).replace("_", " "),
+      })
+    : "";
 
   const roleColor: Record<string, string> = {
     admin: "text-purple-600",
@@ -56,18 +56,33 @@ export function Header() {
   };
 
   return (
-    <header className="h-14 bg-white border-b border-slate-100 sticky top-0 z-30 flex items-center justify-between px-6 shadow-sm">
+    <header className="h-14 bg-white border-b border-slate-100 sticky top-0 z-30 flex items-center justify-between gap-2 px-3 sm:px-6 shadow-sm">
+      {onMenuClick && (
+        <button
+          type="button"
+          onClick={onMenuClick}
+          aria-label={t("nav.openMenu")}
+          aria-controls="app-sidebar"
+          className="lg:hidden p-2 -ms-1 rounded-lg text-slate-700 hover:bg-slate-100"
+        >
+          <Menu className="h-5 w-5" aria-hidden="true" />
+        </button>
+      )}
       {/* Search */}
-      <div className="flex items-center w-80">
-        <div className="relative w-full">
-          <Search className="absolute start-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+      <div className="flex items-center flex-1 max-w-xs sm:max-w-sm md:w-80 md:flex-none">
+        <div className="relative w-full" role="search">
+          <label htmlFor="header-search" className="sr-only">
+            {t("header.searchPlaceholder")}
+          </label>
+          <Search className="absolute start-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
           <input
-            type="text"
+            id="header-search"
+            type="search"
             placeholder={t("header.searchPlaceholder")}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             onKeyDown={handleSearch}
-            className="w-full ps-9 pe-4 py-1.5 bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-300 rounded-lg text-sm outline-none transition-all duration-200 placeholder:text-slate-400"
+            className="w-full ps-9 pe-4 py-1.5 bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-300 rounded-lg text-sm outline-none transition-all duration-200 placeholder:text-slate-500"
           />
         </div>
       </div>
@@ -75,30 +90,36 @@ export function Header() {
       {/* Right actions */}
       <div className="flex items-center gap-2">
         <button
+          type="button"
           onClick={() => navigate("/cases?newCase=true")}
-          className="flex items-center gap-1.5 bg-slate-900 text-white px-3.5 py-1.5 rounded-lg text-sm font-medium hover:bg-slate-800 transition-colors"
+          aria-label={t("header.newCase")}
+          className="flex shrink-0 items-center gap-1.5 whitespace-nowrap bg-slate-900 text-white px-2.5 sm:px-3.5 py-1.5 rounded-lg text-sm font-medium hover:bg-slate-800 transition-colors"
         >
-          <Plus className="h-3.5 w-3.5" />
-          {t("header.newCase")}
+          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+          <span className="hidden sm:inline">{t("header.newCase")}</span>
         </button>
 
         <NotificationDropdown />
         <LanguageSwitcher />
 
-        <div className="w-px h-5 bg-slate-200 mx-1" />
+        <div className="hidden sm:block w-px h-5 bg-slate-200 mx-1" aria-hidden="true" />
 
         {/* User Menu */}
         <div className="relative" ref={menuRef}>
           <button
+            type="button"
             onClick={() => setShowUserMenu(!showUserMenu)}
+            aria-haspopup="menu"
+            aria-expanded={showUserMenu}
+            aria-label={t("header.userMenu")}
             className="flex items-center gap-2 hover:bg-slate-50 px-2 py-1.5 rounded-lg transition-colors"
           >
             <div className="h-7 w-7 bg-slate-800 rounded-full flex items-center justify-center text-white font-bold text-xs">
               {user ? getInitials(user.name) : "U"}
             </div>
             <div className="hidden md:flex flex-col items-start leading-none">
-              <span className="text-sm font-semibold text-slate-800">
-                {user?.name ?? "User"}
+              <span className="text-sm font-semibold text-slate-800 whitespace-nowrap">
+                {user?.name ?? ""}
               </span>
               <span
                 className={`text-xs font-medium mt-0.5 ${roleColor[user?.role ?? ""] ?? "text-slate-500"}`}
@@ -107,7 +128,8 @@ export function Header() {
               </span>
             </div>
             <ChevronDown
-              className={`h-3.5 w-3.5 text-slate-400 transition-transform ${showUserMenu ? "rotate-180" : ""}`}
+              aria-hidden="true"
+              className={`h-3.5 w-3.5 text-slate-500 transition-transform ${showUserMenu ? "rotate-180" : ""}`}
             />
           </button>
 
@@ -129,7 +151,7 @@ export function Header() {
                   }}
                   className="w-full flex items-center gap-3 px-4 py-2 text-sm text-slate-700 hover:bg-slate-50 transition-colors"
                 >
-                  <Settings className="h-4 w-4 text-slate-400" />
+                  <Settings className="h-4 w-4 text-slate-500" aria-hidden="true" />
                   {t("settings.title")}
                 </button>
               </div>
@@ -137,11 +159,11 @@ export function Header() {
                 <button
                   onClick={() => {
                     setShowUserMenu(false);
-                    logout();
+                    void logout();
                   }}
                   className="w-full flex items-center gap-3 px-4 py-2 text-sm text-red-600 hover:bg-red-50 transition-colors"
                 >
-                  <LogOut className="h-4 w-4" />
+                  <LogOut className="h-4 w-4" aria-hidden="true" />
                   {t("nav.signOut")}
                 </button>
               </div>

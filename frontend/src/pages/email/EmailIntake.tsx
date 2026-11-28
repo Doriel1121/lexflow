@@ -1,7 +1,7 @@
 /**
  * pages/email/EmailIntake.tsx  —  AI Intake Center
  */
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import {
   RefreshCw,
@@ -14,7 +14,6 @@ import {
   Link2,
   Settings,
   SlidersHorizontal,
-  X,
   ArrowRight,
   FileCheck2,
   ShieldCheck,
@@ -193,6 +192,15 @@ export default function EmailIntake() {
   const [activeTab, setActiveTab] = useState<IntakeStatus | "all">("all");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [showFilters, setShowFilters] = useState(true);
+  const detailRef = useRef<HTMLElement>(null);
+
+  // Below xl the panels stack, so the chosen item's details open under the list:
+  // bring them into view instead of leaving the click with no visible effect.
+  useEffect(() => {
+    if (selectedId && window.innerWidth < 1280) {
+      detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [selectedId]);
 
   const load = useCallback(
     async (silent = false) => {
@@ -205,13 +213,13 @@ export default function EmailIntake() {
         setItems(res.items);
         setSummary(res.summary);
       } catch {
-        showSnackbar("Failed to load intake items", { type: "error" });
+        showSnackbar(t("emailIntake.loadFailed"), { type: "error" });
       } finally {
         setLoading(false);
         setRefreshing(false);
       }
     },
-    [activeTab, showSnackbar],
+    [activeTab, showSnackbar, t],
   );
 
   useEffect(() => {
@@ -230,16 +238,19 @@ export default function EmailIntake() {
         case_id: item.suggested_case.case_id,
         confirm_deadlines: true,
       });
-      showSnackbar(`Linked to: ${item.suggested_case.case_title}`, {
-        type: "success",
-      });
+      showSnackbar(
+        t("emailIntake.linkedToCase", {
+          title: item.suggested_case.case_title,
+        }),
+        { type: "success" },
+      );
       load(true);
       if (selectedId === item.id) {
         setSelectedId(null);
         setShowFilters(true);
       }
     } catch {
-      showSnackbar("Failed to approve item", { type: "error" });
+      showSnackbar(t("emailIntake.approveFailed"), { type: "error" });
     }
   };
 
@@ -318,12 +329,13 @@ export default function EmailIntake() {
       >
         {showFilters && (
         <aside className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden xl:min-h-0">
-          <div className="border-b border-slate-200 px-4 py-3">
+          <div className="hidden xl:block border-b border-slate-200 px-4 py-3">
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
               {t("emailIntake.queueStatus")}
             </p>
           </div>
-          <nav className="p-2 space-y-1">
+          {/* A compact chip row below xl; the full list with descriptions beside the queue on xl. */}
+          <nav className="p-2 flex gap-1 overflow-x-auto xl:block xl:space-y-1">
             {TABS.map((tab) => {
               const Icon = tab.icon;
               const count = getTabCount(summary, tab);
@@ -336,7 +348,7 @@ export default function EmailIntake() {
                     setSelectedId(null);
                   }}
                   className={cn(
-                    "w-full rounded-lg border px-3 py-3 text-left transition-colors",
+                    "shrink-0 xl:w-full rounded-lg border px-3 py-2 xl:py-3 text-start transition-colors",
                     isActive
                       ? "border-primary-200 bg-primary-50 text-primary-900 shadow-sm"
                       : "border-transparent text-slate-600 hover:bg-slate-50",
@@ -354,7 +366,7 @@ export default function EmailIntake() {
                         <p className="text-sm font-semibold">
                           {t(`emailIntake.${tab.labelKey}`)}
                         </p>
-                        <p className="mt-0.5 text-xs text-slate-500">
+                        <p className="hidden xl:block mt-0.5 text-xs text-slate-500">
                           {t(`emailIntake.${tab.descriptionKey}`)}
                         </p>
                       </div>
@@ -391,8 +403,8 @@ export default function EmailIntake() {
                       onClick={() => setShowFilters(true)}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
                     >
-                      <SlidersHorizontal className="h-3.5 w-3.5" />
-                      Filters
+                      <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                      {t("common.filters")}
                     </button>
                   )}
                   <h2 className="text-sm font-bold text-slate-800 truncate">
@@ -405,8 +417,8 @@ export default function EmailIntake() {
               </div>
               {summary?.urgent ? (
                 <span className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-700">
-                  <AlertTriangle className="h-3.5 w-3.5" />
-                  {summary.urgent} {t("emailIntake.urgent")}
+                  <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                  {t("emailIntake.urgentCount", { count: summary.urgent })}
                 </span>
               ) : null}
             </div>
@@ -445,34 +457,19 @@ export default function EmailIntake() {
           </div>
         </section>
 
-        <section className="rounded-xl border border-slate-200 bg-white shadow-sm relative overflow-hidden min-h-[620px] xl:min-h-0">
+        <section
+          ref={detailRef}
+          className="scroll-mt-4 rounded-xl border border-slate-200 bg-white shadow-sm relative overflow-hidden min-h-[620px] xl:min-h-0"
+        >
           {selectedId ? (
-            <>
-              <div className="absolute right-4 top-4 z-30 flex items-center gap-2">
-                {!showFilters && (
-                  <button
-                    type="button"
-                    onClick={() => setShowFilters(true)}
-                    className="hidden xl:inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white/95 px-3 py-2 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 transition-colors"
-                  >
-                    <SlidersHorizontal className="h-3.5 w-3.5" />
-                    Show filters
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedId(null);
-                    setShowFilters(true);
-                  }}
-                  className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white/95 px-3 py-2 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 transition-colors"
-                >
-                  <X className="h-3.5 w-3.5" />
-                  Close
-                </button>
-              </div>
-              <IntakeDetailPanel
+            // The queue's own "Filters" button reopens the filters; Close lives in the
+            // panel header so it never sits on top of the title.
+            <IntakeDetailPanel
               itemId={selectedId}
+              onClose={() => {
+                setSelectedId(null);
+                setShowFilters(true);
+              }}
               onConfirmed={() => {
                 setSelectedId(null);
                 setShowFilters(true);
@@ -483,8 +480,7 @@ export default function EmailIntake() {
                 setShowFilters(true);
                 load(true);
               }}
-              />
-            </>
+            />
           ) : (
             <div className="h-full flex flex-col items-center justify-center text-center bg-slate-50 px-8">
               <div className="h-16 w-16 rounded-2xl bg-white border border-slate-200 shadow-sm flex items-center justify-center mb-5">
@@ -506,7 +502,7 @@ export default function EmailIntake() {
                   return (
                     <div
                       key={key as string}
-                      className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-left"
+                      className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-start"
                     >
                       <StepIcon className="h-4 w-4 text-primary-700 mb-2" />
                       <p className="text-xs font-semibold text-slate-700">

@@ -40,17 +40,27 @@ export interface CaseNote {
   updated_at: string;
 }
 
+export type ProcessingStatus = "pending" | "processing" | "completed" | "failed";
+
+/**
+ * Document as returned by the API. There is intentionally no `s3_url`:
+ * file access goes through GET /v1/documents/{id}/download-url.
+ */
 export interface Document {
   id: number;
   filename: string;
-  s3_url: string;
   case_id: number;
   uploaded_by_user_id: number;
   content?: string;
   classification?: string;
   language?: string;
   page_count?: number;
-  processing_status: "pending" | "processing" | "completed" | "failed";
+  processing_status: ProcessingStatus;
+  /** e.g. "ocr_completed", "completed", "completed_partial", "completed_without_ai". */
+  processing_stage?: string | null;
+  processing_progress?: number;
+  /** Set when processing_status === "failed". */
+  failure_reason?: string | null;
   created_at: string;
   updated_at: string;
   tags: Tag[];
@@ -86,9 +96,15 @@ export interface Client {
   updated_at: string;
 }
 
+export type DeadlineStatus = "suggested" | "confirmed" | "dismissed";
+export type DeadlineSource = "ai" | "ner" | "manual" | "rule" | "court";
+
 export interface Deadline {
   id: number;
+  /** ISO-8601 with timezone, e.g. "2026-01-14T22:30:00Z". */
   deadline_date: string;
+  status?: DeadlineStatus;
+  source?: DeadlineSource;
   deadline_type?: string;
   title?: string;
   description?: string;
@@ -186,7 +202,19 @@ export interface DeadlineHealth {
 
 export interface Citation {
   document_id: number;
-  page?: number;
+  page?: number | null;
+  /** Supporting quote from the document, when the model provided one. */
+  quote?: string | null;
+  /** True when the quote was found verbatim in the cited document/page. */
+  verified?: boolean;
+}
+
+/** A statute / case-law reference found in the answer. */
+export interface LegalCitation {
+  text: string;
+  kind: "statute" | "case";
+  /** False → not checked against a legal source: the lawyer must verify it. */
+  verified: boolean;
 }
 
 export interface AskAIRequest {
@@ -199,6 +227,9 @@ export interface AskAIRequest {
 export interface AskAIResponse {
   answer: string;
   citations: Citation[];
+  legal_citations?: LegalCitation[];
+  ai_generated?: boolean;
+  request_id?: string;
 }
 
 export interface GlobalSearchResult {

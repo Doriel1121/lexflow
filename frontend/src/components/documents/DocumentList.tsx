@@ -27,6 +27,14 @@ import api from "../../services/api";
 import { useSnackbar } from "../../context/SnackbarContext";
 import { useConfirm } from "../../context/ConfirmContext";
 import { useDocumentWebSocket } from "../../hooks/useDocumentWebSocket";
+import { useDocumentUploads } from "../../hooks/useDocumentUploads";
+import { useDialogA11y } from "../../hooks/useDialogA11y";
+import { UploadProgressList } from "./UploadProgressList";
+import { downloadDocument, UPLOAD_ACCEPT_ATTR } from "../../services/documents";
+import { getApiErrorMessage } from "../../lib/apiError";
+import { formatDate } from "../../lib/formatters";
+import { israelLocalToUtcIso, toDate } from "../../lib/datetime";
+import { describeFailureReason, isAiDisabledByPolicy } from "../../lib/documentStatus";
 
 interface Document {
   id: number;
@@ -34,8 +42,8 @@ interface Document {
   case_id: number;
   classification: string;
   created_at: string;
-  s3_url: string;
   processing_status?: string | null;
+  failure_reason?: string | null;
   processing_progress?: number;
   processing_stage?: string;
   embedding_failed_count?: number;
@@ -43,13 +51,6 @@ interface Document {
   content?: string;
   tags?: { id: number; name: string }[];
 }
-
-const formatDate = (dateStr: string) => {
-  if (!dateStr) return "?";
-  const utcDateStr = dateStr.endsWith("Z") ? dateStr : `${dateStr}Z`;
-  const date = new Date(utcDateStr);
-  return date.toLocaleDateString();
-};
 
 const getNormalizedStatus = (status: string | undefined | null) => {
   if (!status) return "completed"; // Legacy documents default to completed
@@ -80,6 +81,7 @@ const getProcessingStageLabel = (
     ai_search_limit: t("documentList.stages.aiSearchLimit", "AI search limited"),
     completed_without_ai: t("documentList.stages.completedWithoutAi", "Text extracted"),
     completed_embedding_partial: t("documentList.stages.embeddingPartial", "AI search partial"),
+    completed_partial: t("documentList.partial", "Partially analyzed"),
     completed: t("status.processed", "Processed"),
   };
   if (labels[normalizedStage]) return labels[normalizedStage];
@@ -97,6 +99,9 @@ const needsAIAnalysis = (doc: Document) => {
       doc.processing_stage === "completed_without_ai")
   );
 };
+
+const isPartiallyAnalyzed = (doc: Document) =>
+  (doc.processing_stage || "").toLowerCase() === "completed_partial";
 
 const embeddingUnavailable = (doc: Document) =>
   doc.processing_stage === "completed_embedding_partial" ||
@@ -131,7 +136,6 @@ export function DocumentList() {
   const [isSearching, setIsSearching] = useState(false);
   const [documents, setDocuments] = useState<Document[]>(() => initialDocumentListCache?.documents ?? []);
   const [loading, setLoading] = useState(() => !initialDocumentListCache);
-  const [uploading, setUploading] = useState(false);
   const [openDropdownId, setOpenDropdownId] = useState<number | null>(null);
   const [dropdownButtonElement, setDropdownButtonElement] =
     useState<HTMLElement | null>(null);
@@ -161,6 +165,8 @@ export function DocumentList() {
 
   // Filter State
   const [showFilterModal, setShowFilterModal] = useState(false);
+  const filterDialogRef = useDialogA11y<HTMLDivElement>(showFilterModal, () => setShowFilterModal(false));
+  const [dragActive, setDragActive] = useState(false);
   const [filterStatus, setFilterStatus] = useState<string>(""); // "completed" | "pending" | "processing" | "failed"
   const [filterClassification, setFilterClassification] = useState<string>("");
   const [filterDateFrom, setFilterDateFrom] = useState<string>("");
@@ -197,9 +203,6 @@ export function DocumentList() {
   // Listen for WebSocket events (consolidated handler for both status updates and completion)
   useEffect(() => {
     const handleDocumentProcessed = (event: Event) => {
-      console.log("[DocumentList] Document processing complete via WebSocket");
-      setUploading(false);
-
       const customEvent = event as CustomEvent;
       const { document_id } = customEvent.detail || {};
 
@@ -222,7 +225,6 @@ export function DocumentList() {
     };
 
     const handleStatusUpdate = (event: Event) => {
-      console.log("[DocumentList] Status update via WebSocket");
       const customEvent = event as CustomEvent;
       const detail = customEvent.detail || {};
       const documentId = Number(detail.document_id);
@@ -247,9 +249,15 @@ export function DocumentList() {
                       : d.processing_status),
                   processing_progress: detail.progress ?? d.processing_progress,
                   processing_stage: detail.stage ?? d.processing_stage,
+                  failure_reason:
+                    detail.failure_reason !== undefined ? detail.failure_reason : d.failure_reason,
                 },
           ),
         );
+        // Terminal states: one debounced list refresh picks up classification/tags.
+        if (detail.status === "failed" || String(detail.stage || "").startsWith("completed")) {
+          scheduleListRefresh();
+        }
         return;
       }
 
@@ -281,72 +289,28 @@ export function DocumentList() {
     fetchDocuments();
   }, []);
 
+  // No per-document polling: progress arrives over the WebSocket. When the
+  // socket (re)connects we catch up with ONE batched list refresh; while it
+  // is down and documents are still processing, a slow single list refresh
+  // acts as a fallback.
+  const prevWsConnectedRef = React.useRef(wsConnected);
   useEffect(() => {
-    let tickCount = 0;
-    // Smart polling: Poll every 5s when disconnected, or every 15s when connected as a reliable backup
-    const pollInterval = setInterval(async () => {
-      try {
-        tickCount++;
-        if (wsConnected && tickCount % 3 !== 0) {
-          return;
-        }
-
-        const currentDocs = documentsRef.current;
-        const pendingDocs = currentDocs.filter(
-          (d) =>
-            getEffectiveStatus(d) === "pending" ||
-            getEffectiveStatus(d) === "processing",
-        );
-
-        if (pendingDocs.length === 0) {
-          return;
-        }
-
-        const statusUpdates: Record<
-          number,
-          { status: string; progress: number; stage: string }
-        > = {};
-        await Promise.allSettled(
-          pendingDocs.map(async (doc) => {
-            const res = await api.get(`/v1/documents/${doc.id}/status`);
-            const data = res.data;
-            if (
-              data.status &&
-              (data.status !== doc.processing_status ||
-                data.progress !== doc.processing_progress ||
-                data.stage !== doc.processing_stage)
-            ) {
-              statusUpdates[doc.id] = {
-                status: data.status,
-                progress: data.progress || 0,
-                stage: data.stage || "",
-              };
-            }
-          }),
-        );
-
-        if (Object.keys(statusUpdates).length > 0) {
-          setDocuments((prev) =>
-            prev.map((d) => {
-              const update = statusUpdates[d.id];
-              if (!update) return d;
-              return {
-                ...d,
-                processing_status: update.status,
-                processing_progress: update.progress,
-                processing_stage: update.stage,
-              };
-            }),
-          );
-        }
-      } catch (err) {
-        console.debug("Poll error (non-fatal):", err);
-      }
-    }, 5000);
-
-    return () => {
-      clearInterval(pollInterval);
-    };
+    const wasConnected = prevWsConnectedRef.current;
+    prevWsConnectedRef.current = wsConnected;
+    const hasPending = () =>
+      documentsRef.current.some((d) => {
+        const st = getEffectiveStatus(d);
+        return st === "pending" || st === "processing";
+      });
+    if (wsConnected) {
+      if (!wasConnected && hasPending()) scheduleListRefresh();
+      return;
+    }
+    const fallback = setInterval(() => {
+      if (hasPending()) scheduleListRefresh();
+    }, 30000);
+    return () => clearInterval(fallback);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wsConnected]);
 
   const scheduleListRefresh = () => {
@@ -439,11 +403,9 @@ export function DocumentList() {
     } catch (error: any) {
       console.error("Failed to fetch documents:", error);
       if (error?.response?.status === 503 && semanticSearchActive) {
-        showSnackbar(
-          error.response?.data?.detail ||
-            "AI search is temporarily unavailable.",
-          { type: "error" },
-        );
+        showSnackbar(getApiErrorMessage(error, t("documentList.semanticSearchUnavailable")), {
+          type: "error",
+        });
       }
     } finally {
       documentListRequestCache.delete(requestKey);
@@ -487,40 +449,33 @@ export function DocumentList() {
     return () => clearTimeout(timer);
   }, [searchTerm, semanticSearchActive]);
 
-  const handleFileUpload = async (
-    event: React.ChangeEvent<HTMLInputElement>,
-  ) => {
-    const files = event.target.files;
-    if (!files || files.length === 0) return;
+  const { items: uploadItems, uploadFiles, dismiss: dismissUpload, isUploading: uploading } =
+    useDocumentUploads<Document>({
+      caseId: 0,
+      onUploaded: (newDoc) => {
+        documentListResponseCache.clear();
+        setDocuments((prev) => [newDoc, ...prev.filter((d) => d.id !== newDoc.id)]);
+      },
+    });
 
-    setUploading(true);
-    const formData = new FormData();
-    formData.append("file", files[0]);
+  const handleFileInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = event.target.files ? Array.from(event.target.files) : [];
+    // Reset so selecting the same file again re-triggers onChange.
+    event.target.value = "";
+    if (files.length > 0) void uploadFiles(files);
+  };
 
+  const handleDrop = (event: React.DragEvent<HTMLElement>) => {
+    event.preventDefault();
+    setDragActive(false);
+    if (event.dataTransfer.files?.length) void uploadFiles(event.dataTransfer.files);
+  };
+
+  const handleDownload = async (docId: number) => {
     try {
-      const response = await api.post("/v1/documents/?case_id=0", formData, {
-        headers: { "Content-Type": "multipart/form-data" },
-      });
-
-      // Document uploaded successfully - add to list immediately
-      const newDoc: Document = response.data;
-      setDocuments((prev) => [newDoc, ...prev]);
-
-      // Reset file input
-      event.target.value = "";
-
-      // Show success message
-      showSnackbar(t("documentList.uploadSuccess"), { type: "success" });
-      console.log("Document uploaded successfully:", newDoc.filename);
-    } catch (error: any) {
-      console.error("Upload failed:", error);
-      const errorMsg =
-        error.response?.data?.detail ||
-        error.message ||
-        t("documentList.uploadFailed");
-      showSnackbar(`${t("documentList.uploadFailed")}: ${errorMsg}`, { type: "error" });
-    } finally {
-      setUploading(false);
+      await downloadDocument(docId);
+    } catch (error) {
+      showSnackbar(getApiErrorMessage(error, t("documentViewer.downloadFailed")), { type: "error" });
     }
   };
 
@@ -575,14 +530,14 @@ export function DocumentList() {
 
       // Date range filter
       if (filterDateFrom || filterDateTo) {
-        const docDate = new Date(doc.created_at).getTime();
+        const docDate = toDate(doc.created_at)?.getTime() ?? 0;
         if (filterDateFrom) {
-          const fromDate = new Date(filterDateFrom).getTime();
-          if (docDate < fromDate) return false;
+          const from = Date.parse(israelLocalToUtcIso(filterDateFrom, "00:00"));
+          if (docDate < from) return false;
         }
         if (filterDateTo) {
-          const toDate = new Date(filterDateTo).getTime();
-          if (docDate > toDate) return false;
+          const to = Date.parse(israelLocalToUtcIso(filterDateTo, "23:59")) + 59_999;
+          if (docDate > to) return false;
         }
       }
 
@@ -622,7 +577,7 @@ export function DocumentList() {
     } catch (error: any) {
       // ❌ ROLLBACK: Fetch correct status on error
       console.error("Failed to retry AI analysis:", error);
-      showSnackbar(`${t("documentList.retryAIFailed")}: ${error.response?.data?.detail || error.message}`, {
+      showSnackbar(getApiErrorMessage(error, t("documentList.retryAIFailed")), {
         type: "error",
       });
 
@@ -642,14 +597,16 @@ export function DocumentList() {
     <div className="relative">
       {/* New documents toast */}
       {newDocsToast && (
-        <div className="fixed top-6 right-6 z-50 flex items-center gap-3 bg-slate-900 text-white text-sm font-medium px-4 py-3 rounded-xl shadow-xl animate-fade-in">
+        <div role="status" className="fixed top-6 end-6 z-50 flex items-center gap-3 bg-slate-900 text-white text-sm font-medium px-4 py-3 rounded-xl shadow-xl animate-fade-in">
           <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
           {t("documentList.newDocsReceived")}
           <button
+            type="button"
             onClick={() => setNewDocsToast(false)}
+            aria-label={t("common.close")}
             className="ms-2 text-slate-400 hover:text-white"
           >
-            &times;
+            <span aria-hidden="true">&times;</span>
           </button>
         </div>
       )}
@@ -658,10 +615,17 @@ export function DocumentList() {
           <div className="relative flex-1 max-w-md">
             <div className="relative">
               <Search
-                className={`absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 ${isSearching ? "text-primary-500 animate-pulse" : "text-neutral-400"}`}
+                aria-hidden="true"
+                className={`absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 ${isSearching ? "text-primary-500 animate-pulse" : "text-neutral-500"}`}
               />
+              <label htmlFor="document-search" className="sr-only">
+                {semanticSearchActive
+                  ? t("documentsPage.searchConcepts")
+                  : t("documentsPage.searchDocuments")}
+              </label>
               <input
-                type="text"
+                id="document-search"
+                type="search"
                 placeholder={
                   semanticSearchActive
                     ? t("documentsPage.searchConcepts")
@@ -680,15 +644,17 @@ export function DocumentList() {
               </p>
             )}
           </div>
-          <div className="flex items-center space-x-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
+              type="button"
+              aria-pressed={semanticSearchActive}
               onClick={() => {
                 setSemanticSearchActive(!semanticSearchActive);
                 if (semanticSearchActive && searchTerm.length > 0) {
                   fetchDocuments("", 0);
                 }
               }}
-              className={`flex items-center space-x-2 px-3 py-2.5 rounded-lg text-sm font-medium transition-all ${semanticSearchActive ? "bg-primary-50 text-primary-700 border border-primary-200 shadow-sm" : "bg-white text-neutral-600 border border-border-light hover:bg-neutral-50"}`}
+              className={`flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm font-medium transition-all ${semanticSearchActive ? "bg-primary-50 text-primary-700 border border-primary-200 shadow-sm" : "bg-white text-neutral-600 border border-border-light hover:bg-neutral-50"}`}
             >
               <span className="relative flex h-2 w-2 me-1">
                 <span
@@ -701,8 +667,9 @@ export function DocumentList() {
               <span>{t("documentsPage.conceptSearch")}</span>
             </button>
             <button
+              type="button"
               onClick={() => setShowFilterModal(true)}
-              className={`flex items-center space-x-2 px-3 py-2.5 rounded-lg text-sm font-medium transition-all ${
+              className={`flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm font-medium transition-all ${
                 filterStatus ||
                 filterClassification ||
                 filterDateFrom ||
@@ -711,48 +678,68 @@ export function DocumentList() {
                   : "bg-white text-neutral-600 border border-border-light hover:bg-neutral-50"
               }`}
             >
-              <Filter className="h-4 w-4" />
+              <Filter className="h-4 w-4" aria-hidden="true" />
               <span>{t("common.filter")}</span>
               {(filterStatus ||
                 filterClassification ||
                 filterDateFrom ||
                 filterDateTo) && (
-                <span className="ms-1 inline-flex items-center justify-center h-5 w-5 rounded-full bg-primary-600 text-white text-xs font-bold">
+                <span aria-hidden="true" className="ms-1 inline-flex items-center justify-center h-5 w-5 rounded-full bg-primary-600 text-white text-xs font-bold">
                   {(filterStatus ? 1 : 0) +
                     (filterClassification ? 1 : 0) +
                     (filterDateFrom || filterDateTo ? 1 : 0)}
                 </span>
               )}
             </button>
-            <label className="bg-primary text-white px-4 py-2.5 rounded-lg text-sm font-semibold hover:bg-primary-800 transition-all shadow-sm cursor-pointer">
+            <label
+              htmlFor="document-upload-input"
+              className="bg-primary text-white px-4 py-2.5 rounded-lg text-sm font-semibold hover:bg-primary-800 transition-all shadow-sm cursor-pointer focus-within:ring-2 focus-within:ring-offset-2 focus-within:ring-primary-500"
+            >
               {uploading
                 ? t("documentsPage.uploading")
                 : t("documentsPage.upload")}
               <input
+                id="document-upload-input"
                 type="file"
-                className="hidden"
-                onChange={handleFileUpload}
-                disabled={uploading}
+                multiple
+                accept={UPLOAD_ACCEPT_ATTR}
+                className="sr-only"
+                onChange={handleFileInputChange}
               />
             </label>
           </div>
         </div>
 
-        <div className="mx-4 mt-3 p-4 border-2 border-dashed border-neutral-200 rounded-lg bg-neutral-50/50 flex items-center justify-center text-center hover:bg-neutral-50 hover:border-primary-300 transition-all cursor-pointer group">
+        <label
+          htmlFor="document-upload-input"
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragActive(true);
+          }}
+          onDragLeave={() => setDragActive(false)}
+          onDrop={handleDrop}
+          className={`mx-4 mt-3 p-4 border-2 border-dashed rounded-lg flex items-center justify-center text-center transition-all cursor-pointer group ${dragActive ? "border-primary-500 bg-primary-50" : "border-neutral-300 bg-neutral-50/50 hover:bg-neutral-50 hover:border-primary-300"}`}
+        >
           <div className="flex items-center gap-3">
             <div className="p-2 bg-white rounded-lg shadow-sm group-hover:scale-105 transition-transform">
-              <FileText className="h-5 w-5 text-primary-600" />
+              <FileText className="h-5 w-5 text-primary-600" aria-hidden="true" />
             </div>
-            <div className="text-left">
+            <div className="text-start">
               <p className="text-sm font-semibold text-neutral-800">
-                {t("documentList.dropArea")}
+                {dragActive ? t("documentList.dropActive") : t("documentList.dropArea")}
               </p>
-              <p className="text-xs text-neutral-500 mt-0.5">
+              <p className="text-xs text-neutral-600 mt-0.5">
                 {t("documentList.dropAreaHint")}
               </p>
             </div>
           </div>
-        </div>
+        </label>
+
+        {uploadItems.length > 0 && (
+          <div className="mx-4 mt-3">
+            <UploadProgressList items={uploadItems} onDismiss={dismissUpload} />
+          </div>
+        )}
 
         {/* Applied Filters Display */}
         {(filterStatus ||
@@ -772,9 +759,10 @@ export function DocumentList() {
                   <span className="text-primary-600">{filterStatus}</span>
                   <button
                     onClick={() => setFilterStatus("")}
-                    className="ms-1 text-neutral-400 hover:text-neutral-600 transition-colors"
+                    aria-label={t("documentList.removeFilter")}
+                    className="ms-1 text-neutral-500 hover:text-neutral-700 transition-colors"
                   >
-                    ✕
+                    <span aria-hidden="true">✕</span>
                   </button>
                 </div>
               )}
@@ -788,9 +776,10 @@ export function DocumentList() {
                   </span>
                   <button
                     onClick={() => setFilterClassification("")}
-                    className="ms-1 text-neutral-400 hover:text-neutral-600 transition-colors"
+                    aria-label={t("documentList.removeFilter")}
+                    className="ms-1 text-neutral-500 hover:text-neutral-700 transition-colors"
                   >
-                    ✕
+                    <span aria-hidden="true">✕</span>
                   </button>
                 </div>
               )}
@@ -800,20 +789,19 @@ export function DocumentList() {
                     {t("documentList.dateRange", "Date Range")}:
                   </span>
                   <span className="text-primary-600">
-                    {filterDateFrom &&
-                      new Date(filterDateFrom).toLocaleDateString()}
-                    {filterDateFrom && filterDateTo && " - "}
-                    {filterDateTo &&
-                      new Date(filterDateTo).toLocaleDateString()}
+                    {filterDateFrom && formatDate(filterDateFrom)}
+                    {filterDateFrom && filterDateTo && " – "}
+                    {filterDateTo && formatDate(filterDateTo)}
                   </span>
                   <button
                     onClick={() => {
                       setFilterDateFrom("");
                       setFilterDateTo("");
                     }}
-                    className="ms-1 text-neutral-400 hover:text-neutral-600 transition-colors"
+                    aria-label={t("documentList.removeFilter")}
+                    className="ms-1 text-neutral-500 hover:text-neutral-700 transition-colors"
                   >
-                    ✕
+                    <span aria-hidden="true">✕</span>
                   </button>
                 </div>
               )}
@@ -827,7 +815,7 @@ export function DocumentList() {
               {t("documentList.loading")}
             </div>
           ) : (
-            <table className="w-full text-sm text-left">
+            <table className="w-full text-sm text-start">
               <thead className="bg-neutral-50 text-neutral-700 font-semibold border-b border-border-light">
                 <tr>
                   <th className="px-6 py-3.5 text-xs uppercase text-start tracking-wider">
@@ -845,8 +833,8 @@ export function DocumentList() {
                   <th className="px-6 py-3.5 text-xs uppercase text-start tracking-wider">
                     {t("documentList.table.status")}
                   </th>
-                  <th className="px-6 py-3.5 text-right text-xs uppercase text-start tracking-wider">
-                    {t("Users.table.actions")}
+                  <th className="px-6 py-3.5 text-xs uppercase text-end tracking-wider">
+                    <span className="sr-only">{t("Users.table.actions")}</span>
                   </th>
                 </tr>
               </thead>
@@ -858,11 +846,11 @@ export function DocumentList() {
                       className="px-6 py-12 text-center text-neutral-500"
                     >
                       <div className="flex flex-col items-center gap-2">
-                        <FileText className="h-12 w-12 text-neutral-300" />
+                        <FileText className="h-12 w-12 text-neutral-500" aria-hidden="true" />
                         <p className="font-medium">
                           {t("documentList.noDocuments")}
                         </p>
-                        <p className="text-xs text-neutral-400">
+                        <p className="text-xs text-neutral-600">
                           {t("documentList.uploadFirst")}
                         </p>
                       </div>
@@ -886,18 +874,33 @@ export function DocumentList() {
                         }
                       >
                         <td className="px-6 py-4">
-                          <div className="flex items-center space-x-3">
+                          <div className="flex items-center gap-3">
                             <div className="p-2 bg-primary-50 rounded-lg text-primary-600">
-                              <FileText className="h-4 w-4" />
+                              <FileText className="h-4 w-4" aria-hidden="true" />
                             </div>
-                            <span className="font-medium text-neutral-800">
-                              {doc.filename}
-                            </span>
+                            {isViewable ? (
+                              <a
+                                href={`/documents/${doc.id}`}
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  navigate(`/documents/${doc.id}`);
+                                }}
+                                className="font-medium text-neutral-800 hover:underline"
+                                dir="auto"
+                              >
+                                {doc.filename}
+                              </a>
+                            ) : (
+                              <span className="font-medium text-neutral-800" dir="auto">
+                                {doc.filename}
+                              </span>
+                            )}
                           </div>
                         </td>
                         <td className="px-6 py-4 text-neutral-600">
                           {doc.case_id
-                            ? `Case #${doc.case_id}`
+                            ? t("documentList.caseNumber", { id: doc.case_id })
                             : t("documentList.noCase")}
                         </td>
                         <td className="px-6 py-4">
@@ -908,21 +911,21 @@ export function DocumentList() {
                                   key={tag.id}
                                   className="inline-flex items-center px-2 py-1 rounded-md text-xs font-medium bg-secondary-50 text-secondary-700 border border-secondary-200"
                                 >
-                                  <Tag className="h-3 w-3 me-1 opacity-60" />
+                                  <Tag className="h-3 w-3 me-1 opacity-60" aria-hidden="true" />
                                   {tag.name}
                                 </span>
                               ))
                             ) : (
                               <span className="inline-flex items-center px-2 py-1 rounded-md text-xs font-medium bg-neutral-100 text-neutral-600 border border-neutral-200">
-                                <Tag className="h-3 w-3 mr-1 opacity-60" />
-                                {doc.classification || "Unclassified"}
+                                <Tag className="h-3 w-3 me-1 opacity-60" aria-hidden="true" />
+                                {doc.classification || t("searchPage.unclassified")}
                               </span>
                             )}
                           </div>
                         </td>
                         <td className="px-6 py-4 text-neutral-500">
                           <div className="flex items-center">
-                            <Calendar className="h-3.5 w-3.5 me-1.5 opacity-70" />
+                            <Calendar className="h-3.5 w-3.5 me-1.5 opacity-70" aria-hidden="true" />
                             {formatDate(doc.created_at)}
                           </div>
                         </td>
@@ -931,9 +934,10 @@ export function DocumentList() {
                             "processing" ||
                           getEffectiveStatus(doc) ===
                             "pending" ? (
-                            <div className="flex flex-col space-y-2 max-w-[160px]">
+                            <div className="flex flex-col gap-2 max-w-[160px]">
                               <span className="inline-flex w-fit items-center px-2.5 py-1.5 rounded-md text-xs font-semibold bg-warning-light text-warning-dark shadow-sm border border-warning/20">
                                 <svg
+                                  aria-hidden="true"
                                   className="animate-spin -ms-0.5 me-2 h-3.5 w-3.5"
                                   xmlns="http://www.w3.org/2000/svg"
                                   fill="none"
@@ -969,37 +973,73 @@ export function DocumentList() {
                             </div>
                           ) : getEffectiveStatus(doc) ===
                             "failed" ? (
-                            <div className="flex flex-col space-y-1.5">
+                            <div className="flex flex-col gap-1.5 max-w-[220px]">
                               <span className="inline-flex w-fit items-center px-2.5 py-1.5 rounded-md text-xs font-semibold bg-error-light text-error-dark shadow-sm border border-error/20">
                                 {t("documentList.failed")}
                               </span>
+                              {doc.failure_reason && (
+                                <span className="text-xs text-red-700 line-clamp-2" title={describeFailureReason(doc.failure_reason, t) ?? undefined} dir="auto">
+                                  {describeFailureReason(doc.failure_reason, t)}
+                                </span>
+                              )}
                               <button
+                                type="button"
                                 onClick={(e) => handleRetryAI(doc.id, e)}
-                                className="text-xs text-primary-600 hover:text-primary-800 font-medium underline text-start"
+                                className="text-xs text-primary-700 hover:text-primary-800 font-medium underline text-start"
+                              >
+                                {t("documentList.retryAI")}
+                              </button>
+                            </div>
+                          ) : isAiDisabledByPolicy(doc.failure_reason) ? (
+                            <div className="flex flex-col gap-1.5 max-w-[240px]">
+                              <span
+                                className="inline-flex w-fit items-center px-2.5 py-1.5 rounded-md text-xs font-semibold bg-slate-100 text-slate-700 shadow-sm border border-slate-200"
+                                title={describeFailureReason(doc.failure_reason, t) ?? undefined}
+                              >
+                                {t("documentStatus.aiDisabledBadge")}
+                              </span>
+                              <span className="text-xs text-slate-600 line-clamp-3">
+                                {describeFailureReason(doc.failure_reason, t)}
+                              </span>
+                            </div>
+                          ) : isPartiallyAnalyzed(doc) ? (
+                            <div className="flex flex-col gap-1.5">
+                              <span
+                                className="inline-flex w-fit items-center px-2.5 py-1.5 rounded-md text-xs font-semibold bg-amber-50 text-amber-800 shadow-sm border border-amber-200/60"
+                                title={t("documentList.partialHint")}
+                              >
+                                {t("documentList.partial")}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={(e) => handleRetryAI(doc.id, e)}
+                                className="text-xs text-primary-700 hover:text-primary-800 font-medium underline text-start"
                               >
                                 {t("documentList.retryAI")}
                               </button>
                             </div>
                           ) : embeddingUnavailable(doc) ? (
-                            <div className="flex flex-col space-y-1.5">
+                            <div className="flex flex-col gap-1.5">
                               <span className="inline-flex w-fit items-center px-2.5 py-1.5 rounded-md text-xs font-semibold bg-amber-50 text-amber-800 shadow-sm border border-amber-200/60">
                                 {t("documentList.embeddingPartial")}
                               </span>
                               <button
+                                type="button"
                                 onClick={(e) => handleRetryAI(doc.id, e)}
-                                className="text-xs text-primary-600 hover:text-primary-800 font-medium underline"
+                                className="text-xs text-primary-700 hover:text-primary-800 font-medium underline text-start"
                               >
                                 {t("documentList.retryAI")}
                               </button>
                             </div>
                           ) : needsAIAnalysis(doc) ? (
-                            <div className="flex flex-col space-y-1.5">
+                            <div className="flex flex-col gap-1.5">
                               <span className="inline-flex w-fit items-center px-2.5 py-1.5 rounded-md text-xs font-semibold bg-info-light text-info-dark shadow-sm border border-info/20">
                                 {t("documentList.textOnly")}
                               </span>
                               <button
+                                type="button"
                                 onClick={(e) => handleRetryAI(doc.id, e)}
-                                className="text-xs text-primary-600 hover:text-primary-800 font-medium underline"
+                                className="text-xs text-primary-700 hover:text-primary-800 font-medium underline text-start"
                               >
                                 {t("documentList.retryAI")}
                               </button>
@@ -1010,10 +1050,14 @@ export function DocumentList() {
                             </span>
                           )}
                         </td>
-                        <td className="px-6 py-4 text-right relative">
+                        <td className="px-6 py-4 text-end relative">
                           <button
                             ref={dropdownButtonRef}
-                            className="p-2 hover:bg-neutral-100 rounded-lg text-neutral-400 hover:text-neutral-600 transition-all disabled:opacity-50"
+                            type="button"
+                            aria-label={t("documentList.actionsFor", { filename: doc.filename })}
+                            aria-haspopup="menu"
+                            aria-expanded={openDropdownId === doc.id}
+                            className="p-2 hover:bg-neutral-100 rounded-lg text-neutral-600 hover:text-neutral-800 transition-all disabled:opacity-50"
                             onClick={(e) => {
                               e.stopPropagation();
                               setDropdownButtonElement(
@@ -1026,7 +1070,7 @@ export function DocumentList() {
                               );
                             }}
                           >
-                            <MoreVertical className="h-4 w-4" />
+                            <MoreVertical className="h-4 w-4" aria-hidden="true" />
                           </button>
                         </td>
                       </tr>
@@ -1040,12 +1084,12 @@ export function DocumentList() {
           {!loading && (
             <div ref={observerTarget} className="py-4 text-center">
               {fetchingMore && (
-                <span className="text-sm text-slate-500 animate-pulse">
+                <span className="text-sm text-slate-600 animate-pulse">
                   {t("documentList.loadingMore")}
                 </span>
               )}
               {!hasMore && documents.length > 0 && (
-                <span className="text-xs text-slate-400">
+                <span className="text-xs text-slate-600">
                   {t("documentList.endOfRecords")}
                 </span>
               )}
@@ -1071,13 +1115,13 @@ export function DocumentList() {
                   ?.processing_status,
               ) === "completed" && (
                 <button
-                  className="w-full text-left px-4 py-2.5 text-sm text-neutral-700 hover:bg-neutral-50 flex items-center gap-3 transition-colors"
+                  className="w-full text-start px-4 py-2.5 text-sm text-neutral-700 hover:bg-neutral-50 flex items-center gap-3 transition-colors"
                   onClick={() => {
                     navigate(`/documents/${openDropdownId}`);
                     setOpenDropdownId(null);
                   }}
                 >
-                  <FileText className="h-4 w-4 text-neutral-400" />
+                  <FileText className="h-4 w-4 text-neutral-500" aria-hidden="true" />
                   {t("documentList.preview")}
                 </button>
               )}
@@ -1088,19 +1132,18 @@ export function DocumentList() {
               ) === "completed" && (
                 <>
                   <button
-                    className="w-full text-left px-4 py-2.5 text-sm text-neutral-700 hover:bg-neutral-50 flex items-center gap-3 transition-colors"
+                    className="w-full text-start px-4 py-2.5 text-sm text-neutral-700 hover:bg-neutral-50 flex items-center gap-3 transition-colors"
                     onClick={() => {
+                      const docId = openDropdownId;
                       setOpenDropdownId(null);
-                      showSnackbar(t("documentList.downloadNotImplemented"), {
-                        type: "info",
-                      });
+                      void handleDownload(docId);
                     }}
                   >
-                    <Download className="h-4 w-4 text-neutral-400" />
+                    <Download className="h-4 w-4 text-neutral-500" aria-hidden="true" />
                     {t("documentList.download")}
                   </button>
                   <button
-                    className="w-full text-left px-4 py-2.5 text-sm text-neutral-700 hover:bg-neutral-50 flex items-center gap-3 transition-colors"
+                    className="w-full text-start px-4 py-2.5 text-sm text-neutral-700 hover:bg-neutral-50 flex items-center gap-3 transition-colors"
                     onClick={() => {
                       setOpenDropdownId(null);
                       showSnackbar(t("documentList.shareNotImplemented"), {
@@ -1108,18 +1151,18 @@ export function DocumentList() {
                       });
                     }}
                   >
-                    <Share2 className="h-4 w-4 text-neutral-400" />
+                    <Share2 className="h-4 w-4 text-neutral-500" aria-hidden="true" />
                     {t("documentList.share")}
                   </button>
                   <hr className="my-1 border-neutral-100" />
                 </>
               )}
             <button
-              className="w-full text-left px-4 py-2.5 text-sm text-error hover:bg-error-light flex items-center gap-3 disabled:opacity-50 transition-colors"
+              className="w-full text-start px-4 py-2.5 text-sm text-error hover:bg-error-light flex items-center gap-3 disabled:opacity-50 transition-colors"
               onClick={(e) => handleDeleteDocument(openDropdownId, e)}
               disabled={deletingId === openDropdownId}
             >
-              <Trash2 className="h-4 w-4" />
+              <Trash2 className="h-4 w-4" aria-hidden="true" />
               {deletingId === openDropdownId
                 ? t("common.loading")
                 : t("common.delete")}
@@ -1130,27 +1173,41 @@ export function DocumentList() {
 
       {/* Filter Modal */}
       {showFilterModal && (
-        <div className="fixed inset-0 bg-black/50 z-40 flex items-center justify-center">
-          <div className="bg-white rounded-lg shadow-xl w-full max-w-md mx-4 max-h-[90vh] overflow-y-auto">
+        <div
+          className="fixed inset-0 bg-black/50 z-40 flex items-center justify-center"
+          onClick={() => setShowFilterModal(false)}
+        >
+          <div
+            ref={filterDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="document-filter-title"
+            tabIndex={-1}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-lg shadow-xl w-full max-w-md mx-4 max-h-[90vh] overflow-y-auto focus:outline-none"
+          >
             <div className="sticky top-0 bg-white border-b border-border-light px-6 py-4 flex items-center justify-between">
-              <h2 className="text-lg font-semibold text-slate-900">
+              <h2 id="document-filter-title" className="text-lg font-semibold text-slate-900">
                 {t("common.filter")}
               </h2>
               <button
+                type="button"
                 onClick={() => setShowFilterModal(false)}
-                className="text-slate-500 hover:text-slate-700"
+                aria-label={t("common.close")}
+                className="text-slate-600 hover:text-slate-800"
               >
-                ✕
+                <span aria-hidden="true">✕</span>
               </button>
             </div>
 
             <div className="p-6 space-y-4">
               {/* Status Filter */}
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-2">
+                <label htmlFor="filter-status" className="block text-sm font-medium text-slate-700 mb-2">
                   {t("documentList.table.status")}
                 </label>
                 <select
+                  id="filter-status"
                   value={filterStatus}
                   onChange={(e) => setFilterStatus(e.target.value)}
                   className="w-full ps-3 pe-10 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
@@ -1165,10 +1222,11 @@ export function DocumentList() {
 
               {/* Classification Filter */}
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-2">
+                <label htmlFor="filter-classification" className="block text-sm font-medium text-slate-700 mb-2">
                   {t("documentList.classification")}
                 </label>
                 <input
+                  id="filter-classification"
                   type="text"
                   value={filterClassification}
                   onChange={(e) => setFilterClassification(e.target.value)}
@@ -1179,14 +1237,15 @@ export function DocumentList() {
 
               {/* Date Range Filter */}
               <div className="space-y-3">
-                <label className="block text-sm font-medium text-slate-700">
+                <p className="block text-sm font-medium text-slate-700">
                   {t("documentList.dateRange")}
-                </label>
+                </p>
                 <div>
-                  <label className="block text-xs text-slate-600 mb-1">
+                  <label htmlFor="filter-date-from" className="block text-xs text-slate-600 mb-1">
                     {t("documentList.from")}
                   </label>
                   <input
+                    id="filter-date-from"
                     type="date"
                     value={filterDateFrom}
                     onChange={(e) => setFilterDateFrom(e.target.value)}
@@ -1194,10 +1253,11 @@ export function DocumentList() {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-slate-600 mb-1">
+                  <label htmlFor="filter-date-to" className="block text-xs text-slate-600 mb-1">
                     {t("documentList.to")}
                   </label>
                   <input
+                    id="filter-date-to"
                     type="date"
                     value={filterDateTo}
                     onChange={(e) => setFilterDateTo(e.target.value)}

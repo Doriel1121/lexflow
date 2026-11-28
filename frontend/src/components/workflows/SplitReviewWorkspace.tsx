@@ -4,6 +4,7 @@
  * and the TipTap draft editor on the right.
  */
 
+import { useTranslation } from "react-i18next";
 import { LegalDraft, Workflow } from "../../services/workflows";
 import { PdfReviewPane } from "./PdfReviewPane";
 import { DraftEditorPane } from "./DraftEditorPane";
@@ -30,6 +31,7 @@ export function SplitReviewWorkspace({
   onRevisionRequested,
   onDraftSaved,
 }: Props) {
+  const { t } = useTranslation();
   const showReview =
     workflow.status === "PENDING_HUMAN_REVIEW" ||
     workflow.status === "IN_HUMAN_REVIEW" ||
@@ -45,23 +47,13 @@ export function SplitReviewWorkspace({
     <div className="rounded-xl border border-slate-200 overflow-hidden">
       <div className="px-4 py-3 border-b border-slate-100 bg-slate-50">
         <h2 className="text-sm font-semibold text-slate-700 uppercase tracking-wide">
-          Split Review Workspace
+          {t("workflows.splitTitle")}
         </h2>
-        <p className="text-xs text-slate-500 mt-0.5">
-          Review the source document on the left and edit the AI draft on the right.
-        </p>
+        <p className="text-xs text-slate-600 mt-0.5">{t("workflows.splitHint")}</p>
       </div>
-      <div
-        className="grid gap-0"
-        style={{
-          display: "grid",
-          gridTemplateColumns: "1fr 1fr",
-          height: "70vh",
-          minHeight: "500px",
-        }}
-      >
-        {/* Left: Source document */}
-        <div className="border-r border-slate-200 h-full overflow-hidden">
+      <div className="grid gap-0 grid-cols-1 lg:grid-cols-2 lg:h-[70vh] lg:min-h-[500px]">
+        {/* Source document (stacks above the editor below lg) */}
+        <div className="border-b lg:border-b-0 lg:border-e border-slate-200 h-[60vh] lg:h-full overflow-hidden">
           <PdfReviewPane
             sourceDocumentId={workflow.source_document_id}
             documentUrl={documentUrl}
@@ -70,8 +62,8 @@ export function SplitReviewWorkspace({
           />
         </div>
 
-        {/* Right: Draft editor */}
-        <div className="h-full overflow-hidden">
+        {/* Draft editor */}
+        <div className="h-[70vh] lg:h-full overflow-hidden">
           <DraftEditorPane
             draft={draft}
             workflowStatus={workflow.status}

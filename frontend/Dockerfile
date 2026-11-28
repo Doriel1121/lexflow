@@ -21,10 +21,11 @@ RUN npm ci --prefer-offline
 # Copy source and build
 COPY . .
 
-# VITE_API_BASE_URL can be overridden at build time via --build-arg:
+# VITE_API_BASE_URL is REQUIRED (vite build fails without it):
 #   docker build --build-arg VITE_API_BASE_URL=https://api.mysite.com .
-# Default points to the backend container exposed on port 8000.
-ARG VITE_API_BASE_URL=http://localhost:8000
+# There is intentionally no default, so a misconfigured image cannot ship
+# pointing at localhost.
+ARG VITE_API_BASE_URL
 ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
 
 RUN npm run build

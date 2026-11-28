@@ -23,3 +23,5 @@ from app.db.models.legal_workflow import (
 # This file imports all models so they are registered with SQLAlchemy's
 # declarative Base.metadata. This enables Alembic autogenerate and string-based
 # relationship() resolution to work correctly.
+from app.db.models.identity import UserIdentity  # noqa: F401,E402
+from app.db.models.legal_source import LegalSource, LegalSourceSection  # noqa: F401,E402

@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "LexFlow Connector — נט המשפט",
+  "short_name": "LexFlow Connector",
+  "version": "0.1.0",
+  "description": "Syncs your Net HaMishpat cases into LexFlow and fills filing forms with LexFlow packages — inside your own logged-in session. Your court credentials never leave this browser.",
+  "default_locale": "he",
+  "minimum_chrome_version": "114",
+  "action": {
+    "default_title": "LexFlow Connector",
+    "default_popup": "popup/popup.html"
+  },
+  "background": {
+    "service_worker": "src/background.js",
+    "type": "module"
+  },
+  "permissions": ["storage", "alarms", "downloads"],
+  "host_permissions": [
+    "https://*.court.gov.il/*"
+  ],
+  "optional_host_permissions": [
+    "http://localhost:8000/*",
+    "https://*/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["https://*.court.gov.il/*"],
+      "js": ["src/adapter-engine.js", "src/content.js"],
+      "css": ["src/panel.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}

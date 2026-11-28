@@ -108,18 +108,25 @@ async def test_update_document_page_count(db_session: AsyncSession):
     
     document = await document_crud.create(db_session, document_in, uploaded_by_user_id=1)
     
-    update_data = DocumentUpdate(
-        filename="contract.pdf",
-        s3_url="http://storage.local/contract.pdf",
-        case_id=1,
-        content="Updated content with more pages",
-        page_count=7
+    # Only client-editable fields are accepted; storage location and processing
+    # output (content, page_count) are server-controlled and silently ignored.
+    update_data = DocumentUpdate.model_validate(
+        {
+            "filename": "contract-v2.pdf",
+            "classification": "Contract",
+            "s3_url": "storage://b2/org/999/someone-elses-file.pdf",
+            "content": "Injected content",
+            "page_count": 7,
+        }
     )
-    
+
     updated_doc = await document_crud.update(db_session, document.id, update_data)
-    
-    assert updated_doc.page_count == 7
-    assert updated_doc.content == "Updated content with more pages"
+
+    assert updated_doc.filename == "contract-v2.pdf"
+    assert updated_doc.classification == "Contract"
+    assert updated_doc.s3_url == "http://storage.local/contract.pdf"
+    assert updated_doc.page_count == 3
+    assert updated_doc.content == "Initial content"
 
 
 @pytest.mark.asyncio

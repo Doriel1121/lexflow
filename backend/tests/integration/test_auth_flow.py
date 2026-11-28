@@ -34,7 +34,7 @@ async def test_login_access_token(client: AsyncClient, test_user):
         "username": TEST_EMAIL,
         "password": TEST_PASSWORD
     }
-    response = await client.post("/token", data=login_data)
+    response = await client.post("/v1/auth/login", data=login_data)
     assert response.status_code == 200
     tokens = response.json()
     assert "access_token" in tokens
@@ -50,9 +50,9 @@ async def test_login_wrong_password(client: AsyncClient, test_user):
         "username": TEST_EMAIL,
         "password": "wrongpassword"
     }
-    response = await client.post("/token", data=login_data)
+    response = await client.post("/v1/auth/login", data=login_data)
     assert response.status_code == 401
-    assert response.json()["detail"] == "Incorrect username or password"
+    assert response.json()["detail"] == "Incorrect email or password"
 
 @pytest.mark.asyncio
 async def test_access_protected_endpoint(client: AsyncClient, test_user):
@@ -65,7 +65,7 @@ async def test_access_protected_endpoint(client: AsyncClient, test_user):
         "username": TEST_EMAIL,
         "password": TEST_PASSWORD
     }
-    response = await client.post("/token", data=login_data)
+    response = await client.post("/v1/auth/login", data=login_data)
     token = response.json()["access_token"]
     
     # 2. Access protected endpoint

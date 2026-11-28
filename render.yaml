@@ -1,6 +1,10 @@
-# Optional Render Blueprint for the frontend static site.
-# If you create services manually in Render, add the same route in:
-# Static Site -> Redirects/Rewrites -> Source /* -> Destination /index.html -> Action Rewrite.
+# Render Blueprint — frontend static site.
+# Backend (api / worker / beat / migrate) services are documented in
+# PRODUCTION_READINESS_PLAN.md §5; Render has no Israel region, so evaluate
+# data-residency requirements before hosting firm data here.
+#
+# DEPLOY-SPECIFIC: set VITE_API_BASE_URL in the Render dashboard (the build fails
+# without it) and replace https://api.example.com in connect-src below.
 services:
   - type: web
     runtime: static
@@ -8,7 +12,37 @@ services:
     rootDir: frontend
     buildCommand: npm ci && npm run build
     staticPublishPath: dist
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: VITE_API_BASE_URL
+        sync: false
     routes:
       - type: rewrite
         source: /*
         destination: /index.html
+    headers:
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https:; connect-src 'self' https://api.example.com wss://api.example.com; frame-src 'self' blob: https:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /*
+        name: Permissions-Policy
+        value: "camera=(), microphone=(), geolocation=()"
+      - path: /*
+        name: Strict-Transport-Security
+        value: "max-age=31536000; includeSubDomains"
+      - path: /assets/*
+        name: Cache-Control
+        value: "public, max-age=31536000, immutable"
+      - path: /index.html
+        name: Cache-Control
+        value: "no-cache"

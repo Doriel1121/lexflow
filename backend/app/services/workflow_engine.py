@@ -9,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.legal_workflow_constants import (
-    LegalDraftStatus,
     WorkflowActorType,
     WorkflowStatus,
     WorkflowStepKey,
@@ -18,7 +17,7 @@ from app.core.legal_workflow_constants import (
 )
 from app.crud.legal_workflow import legal_workflow_crud
 from app.db.models.legal_workflow import LegalDraft, LegalWorkflow, LegalWorkflowStep
-from app.schemas.legal_workflow import LegalDraftCreate, LegalWorkflowCreate, WorkflowEventCreate
+from app.schemas.legal_workflow import LegalWorkflowCreate, WorkflowEventCreate
 from app.services.document_notifications import create_org_notification
 
 logger = logging.getLogger(__name__)
@@ -79,7 +78,24 @@ VALID_WORKFLOW_TRANSITIONS = {
 }
 
 
+class WorkflowWaiting(Exception):
+    """An automated step depends on work that is not finished yet (retry later)."""
+
+
 class WorkflowEngine:
+    async def _source_document_ready(self, db: AsyncSession, workflow: LegalWorkflow) -> bool:
+        """The draft needs the court document's text and analysis; failed processing still
+        lets the workflow continue (the lawyer drafts from the placeholder)."""
+        if not workflow.source_document_id:
+            return True
+        from app.db.models.document import Document, DocumentProcessingStatus
+
+        doc = await db.get(Document, workflow.source_document_id)
+        if doc is None:
+            return True
+        await db.refresh(doc, attribute_names=["processing_status"])
+        return doc.processing_status not in (DocumentProcessingStatus.PENDING, DocumentProcessingStatus.PROCESSING)
+
     async def create_workflow(
         self,
         db: AsyncSession,
@@ -156,7 +172,26 @@ class WorkflowEngine:
                 await self.publish_workflow_update(db, workflow.id, organization_id, "Waiting for human review")
                 break
 
-            await self._run_mock_automated_step(db, workflow, step)
+            if step.step_key in (WorkflowStepKey.DOCUMENT_OCR.value, WorkflowStepKey.DOCUMENT_AI_ANALYSIS.value):
+                if not await self._source_document_ready(db, workflow):
+                    # The document pipeline is still reading/analysing the court document:
+                    # put the step back and let the worker retry shortly.
+                    step.status = WorkflowStepStatus.PENDING.value
+                    await db.commit()
+                    await self.publish_workflow_update(db, workflow.id, organization_id, "Waiting for document processing")
+                    raise WorkflowWaiting(f"source document of workflow {workflow_id} is still processing")
+
+            try:
+                await self._run_mock_automated_step(db, workflow, step)
+            except Exception as exc:
+                # Record the failure (the step was left RUNNING forever before, with nothing
+                # in the UI); the workspace then offers "retry step".
+                await db.rollback()
+                workflow = await self._get_workflow_for_update(db, workflow_id, organization_id) or workflow
+                failed = next((s for s in workflow.steps if s.id == step.id), step)
+                await self.fail_step(db, failed, workflow=workflow,
+                                     error={"detail": f"{failed.step_key} failed ({type(exc).__name__})"})
+                raise
             await self.complete_step(db, step, workflow=workflow)
             await db.commit()
             await self.publish_workflow_update(db, workflow.id, organization_id, f"Completed {step.step_key}")

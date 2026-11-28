@@ -1,6 +1,6 @@
 import asyncio
 import httpx
-from typing import Dict, Any, Optional, Tuple
+from typing import Optional
 from cachetools import TTLCache
 from app.core.config import settings
 from app.schemas.risk import RiskAssessmentResponse, LocalRiskMatchedEntity, GlobalRiskMatchedEntity

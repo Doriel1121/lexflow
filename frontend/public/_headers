@@ -1,0 +1,13 @@
+# Security headers for static hosts that read _headers (Netlify, Cloudflare Pages).
+# Keep in sync with netlify.toml and nginx.conf.
+# DEPLOY-SPECIFIC: replace https://api.example.com / wss://api.example.com in
+# connect-src with the real API origin and its wss. Fonts are self-hosted (no
+# third-party font hosts). frame-src / img-src allow https: for
+# short-lived storage preview URLs — narrow to the storage origin when known.
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https:; connect-src 'self' https://api.example.com wss://api.example.com; frame-src 'self' blob: https:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Strict-Transport-Security: max-age=31536000; includeSubDomains

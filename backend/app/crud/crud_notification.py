@@ -5,7 +5,7 @@ from sqlalchemy.future import select
 from sqlalchemy import update, func
 
 from app.db.models.notification import Notification
-from app.schemas.notification import NotificationCreate, NotificationUpdate
+from app.schemas.notification import NotificationCreate
 
 class CRUDNotification:
     async def get(self, db: AsyncSession, id: int) -> Optional[Notification]:

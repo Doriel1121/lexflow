@@ -52,6 +52,7 @@ import {
   AdminDashboardData,
 } from "../../../services/adminService";
 import { cn } from "../../../lib/utils";
+import { formatTimeIL } from "../../../lib/datetime";
 
 // ─── Sub-components ────────────────────────────────────────────────────────
 
@@ -62,6 +63,7 @@ interface KPICardProps {
   icon: React.ElementType;
   iconColor: string;
   iconBg: string;
+  /** `value` drives the badge colour; `label` is the full, already-translated text. */
   trend?: { value: number; label: string };
 }
 
@@ -89,8 +91,7 @@ function KPICard({
                 : "bg-red-50 text-red-600",
             )}
           >
-            {trend.value >= 0 ? "+" : ""}
-            {trend.value} {trend.label}
+            {trend.label}
           </span>
         )}
       </div>
@@ -177,30 +178,14 @@ const CHART_COLORS = {
   muted: "#94a3b8",
 };
 
-// Friendly feature name mapping
-const FEATURE_LABELS: Record<string, string> = {
-  ai_chat: "AI Chat",
-  document_upload: "Doc Upload",
-  risk_analysis: "Risk Analysis",
-  deadline_tracker: "Deadlines",
-  case_management: "Cases",
-  email_ingest: "Email Ingest",
-  search: "Search",
-};
-
-const formatFeature = (key: string, t?: any) => {
-  const defaultLabel =
-    FEATURE_LABELS[key] ??
-    key.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-  return t
-    ? t(`adminDashboard.features.${key}`, { defaultValue: defaultLabel })
-    : defaultLabel;
-};
+// Fallback for API identifiers without a translation (e.g. a new feature key).
+const humanizeKey = (key: string) =>
+  key.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
 // ─── Main Component ────────────────────────────────────────────────────────
 
 export default function AdminDashboard() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [data, setData] = useState<AdminDashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -215,7 +200,8 @@ export default function AdminDashboard() {
       setLastRefreshed(new Date());
     } catch (err: any) {
       console.error("AdminDashboard load error:", err);
-      setError(err?.response?.data?.detail ?? "Failed to load system metrics.");
+      // API detail if present; otherwise the translated fallback is shown at render time.
+      setError(err?.response?.data?.detail ?? null);
     } finally {
       setLoading(false);
     }
@@ -243,7 +229,7 @@ export default function AdminDashboard() {
       <div className="flex items-center justify-center h-64">
         <div className="text-center space-y-3">
           <AlertCircle className="h-10 w-10 text-red-400 mx-auto" />
-          <p className="text-red-600 font-medium">{error ?? "Unknown error"}</p>
+          <p className="text-red-600 font-medium">{error ?? t("adminDashboard.loadError")}</p>
           <button
             onClick={load}
             className="px-4 py-2 bg-primary text-white text-sm rounded-lg hover:bg-primary-800 transition-colors"
@@ -282,16 +268,21 @@ export default function AdminDashboard() {
   }));
 
   const featureData = data.feature_usage.map((f) => ({
-    name: formatFeature(f.feature, t),
+    name: t(`adminDashboard.features.${f.feature}`, {
+      defaultValue: humanizeKey(f.feature),
+    }),
     calls: f.call_count,
   }));
 
   const roleData = Object.entries(user_stats.users_by_role).map(
     ([role, count]) => ({
-      name: role.replace("_", " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+      name: t(`roles.${role}`, { defaultValue: humanizeKey(role) }),
       count,
     }),
   );
+
+  const deltaToday = (n: number) =>
+    t("adminDashboard.deltaToday", { value: `${n >= 0 ? "+" : ""}${n}` });
 
   return (
     <div className="space-y-8">
@@ -324,8 +315,10 @@ export default function AdminDashboard() {
 
       {lastRefreshed && (
         <p className="text-xs text-slate-400 -mt-5 flex items-center gap-1">
-          <Clock className="h-3 w-3" />
-          {t("adminDashboard.lastUpdated")} {lastRefreshed.toLocaleTimeString()}
+          <Clock className="h-3 w-3" aria-hidden="true" />
+          {t("adminDashboard.lastUpdatedAt", {
+            time: formatTimeIL(lastRefreshed, i18n.language),
+          })}
         </p>
       )}
 
@@ -334,31 +327,38 @@ export default function AdminDashboard() {
         <KPICard
           label={t("adminDashboard.totalTenants")}
           value={tenant_stats.total_tenants.toLocaleString()}
-          subtext={`${tenant_stats.active_tenants} ${t("adminDashboard.active")} · ${tenant_stats.inactive_tenants} ${t("adminDashboard.inactive")}`}
+          subtext={t("adminDashboard.activeInactive", {
+            active: tenant_stats.active_tenants,
+            inactive: tenant_stats.inactive_tenants,
+          })}
           icon={Building2}
           iconColor="text-primary-700"
           iconBg="bg-primary-50"
           trend={{
             value: tenant_stats.new_tenants_today,
-            label: t("adminDashboard.today"),
+            label: deltaToday(tenant_stats.new_tenants_today),
           }}
         />
         <KPICard
           label={t("adminDashboard.platformUsers")}
           value={user_stats.total_users.toLocaleString()}
-          subtext={`Avg ${user_stats.avg_users_per_tenant} users/tenant`}
+          subtext={t("adminDashboard.usersPerTenant", {
+            count: user_stats.avg_users_per_tenant,
+          })}
           icon={Users}
           iconColor="text-blue-600"
           iconBg="bg-blue-100"
           trend={{
             value: user_stats.new_users_today,
-            label: t("adminDashboard.today"),
+            label: deltaToday(user_stats.new_users_today),
           }}
         />
         <KPICard
           label={t("adminDashboard.documentsProcessed")}
           value={content_stats.total_documents.toLocaleString()}
-          subtext={`${content_stats.new_documents_today} uploaded today`}
+          subtext={t("adminDashboard.uploadedToday", {
+            count: content_stats.new_documents_today,
+          })}
           icon={FileText}
           iconColor="text-emerald-600"
           iconBg="bg-emerald-100"
@@ -366,7 +366,9 @@ export default function AdminDashboard() {
         <KPICard
           label={t("adminDashboard.activeCases")}
           value={content_stats.total_cases.toLocaleString()}
-          subtext={`${content_stats.new_cases_today} opened today`}
+          subtext={t("adminDashboard.openedToday", {
+            count: content_stats.new_cases_today,
+          })}
           icon={Briefcase}
           iconColor="text-amber-600"
           iconBg="bg-amber-100"
@@ -386,7 +388,9 @@ export default function AdminDashboard() {
         <KPICard
           label={t("adminDashboard.apiRequestsToday")}
           value={activity_stats.api_requests_today.toLocaleString()}
-          subtext={`${activity_stats.api_errors_today} ${t("adminDashboard.errors").replace("{{count}}", "")}`}
+          subtext={t("adminDashboard.errors", {
+            count: activity_stats.api_errors_today,
+          })}
           icon={Activity}
           iconColor="text-sky-600"
           iconBg="bg-sky-100"
@@ -412,7 +416,9 @@ export default function AdminDashboard() {
         <KPICard
           label={t("adminDashboard.avgLatency")}
           value={`${activity_stats.avg_latency_ms.toFixed(0)} ms`}
-          subtext={`P95: ${activity_stats.p95_latency_ms.toFixed(0)} ms`}
+          subtext={t("adminDashboard.p95Latency", {
+            latency: activity_stats.p95_latency_ms.toFixed(0),
+          })}
           icon={Clock}
           iconColor={
             activity_stats.avg_latency_ms > 1000
@@ -548,7 +554,7 @@ export default function AdminDashboard() {
           />
           {growthData.length === 0 ? (
             <div className="flex items-center justify-center h-48 text-slate-400 text-sm">
-              Not enough data yet · check back after the first month
+              {t("adminDashboard.notEnoughData")}
             </div>
           ) : (
             <ResponsiveContainer width="100%" height={220}>
@@ -683,7 +689,6 @@ export default function AdminDashboard() {
             <p className="text-primary-200 text-sm mt-2">
               {t("adminDashboard.tenantsActivePlatform", {
                 count: tenant_stats.active_tenants,
-                defaultValue: "{{count}} tenants currently active on the platform",
               })}
             </p>
           </div>

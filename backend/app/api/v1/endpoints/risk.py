@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, Query
-from app.core.dependencies import get_current_active_user, RoleChecker
+from app.core.dependencies import RoleChecker
 from app.db.models.user import User, UserRole
 from app.schemas.risk import RiskAssessmentResponse
 from app.services.risk_radar import risk_radar_service

@@ -4,8 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.dependencies import get_current_active_user, get_db
-from app.crud.tag import crud_tag, GLOBAL_CATEGORIES
+from app.core.dependencies import TENANT_WRITE_ROLES, RoleChecker, get_current_active_user, get_db
+from app.crud.tag import crud_tag
 from app.db.models.user import User as DBUser
 from app.schemas.tag import Tag, TagUpdate
 
@@ -83,7 +83,7 @@ async def update_tag(
     id: int,
     tag_in: TagUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: DBUser = Depends(get_current_active_user),
+    current_user: DBUser = Depends(RoleChecker(TENANT_WRITE_ROLES)),
 ) -> Any:
     """
     Rename a collection.
@@ -117,7 +117,7 @@ async def update_tag(
 async def delete_tag(
     id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: DBUser = Depends(get_current_active_user),
+    current_user: DBUser = Depends(RoleChecker(TENANT_WRITE_ROLES)),
 ) -> Any:
     """
     Delete a collection.

@@ -13,9 +13,10 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { Building2, Plus, X, Loader2, Shield, Save, Search } from "lucide-react";
+import { Building2, Plus, Loader2, Shield, Save, Search } from "lucide-react";
 import { adminService, AdminOrganizationQuotaResponse, TenantStats } from "../../../services/adminService";
 import { useSnackbar } from "../../../context/SnackbarContext";
+import { Modal } from "../../../components/ui/Modal";
 
 export default function AdminOrganizations() {
   const { showSnackbar } = useSnackbar();
@@ -229,7 +230,15 @@ export default function AdminOrganizations() {
           <div className="border border-slate-200 rounded-xl overflow-hidden">
             <div className="bg-slate-50 px-4 py-3 border-b border-slate-200">
               <p className="text-sm font-semibold text-slate-800">{quotaData.organization.name}</p>
-              <p className="text-xs text-slate-500">ID {quotaData.organization.id} · {quotaData.organization.slug} · {quotaData.organization.is_active ? t("status.active", { defaultValue: "Active" }) : t("status.inactive", { defaultValue: "Inactive" })}</p>
+              <p className="text-xs text-slate-500">
+                {t("adminOrganizations.orgMeta", {
+                  id: quotaData.organization.id,
+                  slug: quotaData.organization.slug,
+                  status: quotaData.organization.is_active
+                    ? t("status.active")
+                    : t("status.inactive"),
+                })}
+              </p>
             </div>
             <div className="p-4 grid grid-cols-1 md:grid-cols-3 gap-4">
               {[
@@ -286,129 +295,121 @@ export default function AdminOrganizations() {
       </div>
 
       {/* Provision modal */}
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
-          <div className="bg-white rounded-xl shadow-xl w-full max-w-md overflow-hidden">
-            <div className="flex items-center justify-between p-5 border-b border-slate-100">
-              <h3 className="font-semibold text-lg text-slate-800">
-                {t("adminOrganizations.provisionNewTenantModalTitle", { defaultValue: "Provision New Tenant" })}
-              </h3>
-              <button
-                onClick={() => setIsModalOpen(false)}
-                className="p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 rounded-md transition-colors"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
+      <Modal
+        open={isModalOpen}
+        onClose={() => setIsModalOpen(false)}
+        title={t("adminOrganizations.provisionNewTenantModalTitle")}
+      >
+        <form onSubmit={handleCreate} className="space-y-4">
+          <div>
+            <label htmlFor="provision-org-name" className="block text-sm font-medium text-slate-700 mb-1">
+              {t("adminOrganizations.organizationName")}
+            </label>
+            <input
+              id="provision-org-name"
+              type="text"
+              required
+              value={formData.organization_name}
+              onChange={(e) =>
+                setFormData({
+                  ...formData,
+                  organization_name: e.target.value,
+                })
+              }
+              placeholder={t(
+                "adminOrganizations.organizationNamePlaceholder",
+              )}
+              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-700"
+            />
+          </div>
 
-            <form onSubmit={handleCreate} className="p-5 space-y-4">
+          <div className="pt-2 border-t border-slate-100">
+            <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3">
+              {t("adminOrganizations.firstAdminUser")}
+            </p>
+            <div className="space-y-3">
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">
-                  {t("adminOrganizations.organizationName")}
+                <label htmlFor="provision-admin-name" className="block text-sm font-medium text-slate-700 mb-1">
+                  {t("adminOrganizations.fullName")}
                 </label>
                 <input
+                  id="provision-admin-name"
                   type="text"
                   required
-                  value={formData.organization_name}
+                  value={formData.admin_name}
                   onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      organization_name: e.target.value,
-                    })
+                    setFormData({ ...formData, admin_name: e.target.value })
                   }
                   placeholder={t(
-                    "adminOrganizations.organizationNamePlaceholder",
+                    "adminOrganizations.primaryContactPlaceholder",
                   )}
                   className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-700"
                 />
               </div>
-
-              <div className="pt-2 border-t border-slate-100">
-                <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3">
-                  {t("adminOrganizations.firstAdminUser")}
-                </p>
-                <div className="space-y-3">
-                  <div>
-                    <label className="block text-sm font-medium text-slate-700 mb-1">
-                      {t("adminOrganizations.fullName")}
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={formData.admin_name}
-                      onChange={(e) =>
-                        setFormData({ ...formData, admin_name: e.target.value })
-                      }
-                      placeholder={t(
-                        "adminOrganizations.primaryContactPlaceholder",
-                      )}
-                      className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-700"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-slate-700 mb-1">
-                      {t("adminOrganizations.email")}
-                    </label>
-                    <input
-                      type="email"
-                      required
-                      value={formData.admin_email}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          admin_email: e.target.value,
-                        })
-                      }
-                      placeholder={t("adminOrganizations.emailPlaceholder")}
-                      className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-700"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-slate-700 mb-1">
-                      {t("adminOrganizations.password")}{" "}
-                      <span className="text-slate-400 font-normal">
-                        {t("adminOrganizations.leaveBlank", { defaultValue: "(leave blank to auto-generate)" })}
-                      </span>
-                    </label>
-                    <input
-                      type="text"
-                      value={formData.password}
-                      onChange={(e) =>
-                        setFormData({ ...formData, password: e.target.value })
-                      }
-                      placeholder={t("adminOrganizations.apiKeyPlaceholder")}
-                      className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-700"
-                    />
-                  </div>
-                </div>
+              <div>
+                <label htmlFor="provision-admin-email" className="block text-sm font-medium text-slate-700 mb-1">
+                  {t("adminOrganizations.email")}
+                </label>
+                <input
+                  id="provision-admin-email"
+                  type="email"
+                  required
+                  value={formData.admin_email}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      admin_email: e.target.value,
+                    })
+                  }
+                  placeholder={t("adminOrganizations.emailPlaceholder")}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-700"
+                />
               </div>
-
-              <div className="pt-4 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 text-sm font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
-                >
-                  {t("adminOrganizations.cancel")}
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-primary hover:bg-primary-800 disabled:opacity-50 rounded-lg transition-colors"
-                >
-                  {isSubmitting ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" /> {t("adminOrganizations.provisioning")}
-                    </>
-                  ) : (
-                    t("adminOrganizations.provisionTenant")
-                  )}
-                </button>
+              <div>
+                <label htmlFor="provision-admin-password" className="block text-sm font-medium text-slate-700 mb-1">
+                  {t("adminOrganizations.password")}{" "}
+                  <span className="text-slate-400 font-normal">
+                    {t("adminOrganizations.leaveBlank")}
+                  </span>
+                </label>
+                <input
+                  id="provision-admin-password"
+                  type="text"
+                  value={formData.password}
+                  onChange={(e) =>
+                    setFormData({ ...formData, password: e.target.value })
+                  }
+                  placeholder={t("adminOrganizations.apiKeyPlaceholder")}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-700"
+                />
               </div>
-            </form>
+            </div>
           </div>
-        </div>
-      )}
+
+          <div className="pt-4 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setIsModalOpen(false)}
+              className="px-4 py-2 text-sm font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+            >
+              {t("adminOrganizations.cancel")}
+            </button>
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-primary hover:bg-primary-800 disabled:opacity-50 rounded-lg transition-colors"
+            >
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> {t("adminOrganizations.provisioning")}
+                </>
+              ) : (
+                t("adminOrganizations.provisionTenant")
+              )}
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

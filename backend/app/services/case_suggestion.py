@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -63,6 +63,24 @@ class CaseSuggestionService:
             Case.status != CaseStatus.CLOSED,
             Case.organization_id == org_id if org_id else True,
         )
+
+        # A court case number already linked to a case is the strongest signal there is.
+        if org_id:
+            from app.services import court_links
+
+            numbers = court_links.numbers_in(search_text) + list(
+                (metadata.case_numbers if metadata is not None else None) or []
+            )
+            linked_case_id = await court_links.case_for_numbers(db, org_id, numbers)
+            if linked_case_id:
+                case = await db.get(Case, linked_case_id)
+                if case and case.status != CaseStatus.CLOSED:
+                    return CaseSuggestion(
+                        case_id=case.id,
+                        case_title=case.title or f"Case #{case.id}",
+                        reason=f"Court case number linked to this case: {numbers[0] if numbers else ''}".strip(),
+                        confidence="high",
+                    )
 
         id_match = re.search(r"case\s*[#\-]?\s*(\d+)", text, re.IGNORECASE)
         if id_match:

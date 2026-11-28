@@ -2,12 +2,12 @@
 Organization Management Endpoints
 Allows organization admins to manage members and roles
 """
-from typing import List, Annotated
+from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 
-from app.core.dependencies import get_db, get_current_active_user, RoleChecker
+from app.core.dependencies import get_db, RoleChecker
 from app.db.models.user import User as DBUser, UserRole
 from app.db.models.organization import Organization as DBOrganization
 
@@ -20,11 +20,9 @@ async def list_org_members(
     db: AsyncSession = Depends(get_db),
     current_user: DBUser = Depends(RoleChecker([UserRole.ADMIN, UserRole.ORG_ADMIN, UserRole.LAWYER, UserRole.ASSISTANT])),
 ):
-    if current_user.role == UserRole.ORG_ADMIN:
-        if current_user.organization_id != org_id:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Can only manage your own organization")
-    elif current_user.role not in [UserRole.ADMIN, UserRole.LAWYER, UserRole.ASSISTANT]:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to view organization members")
+    # Members of an organization are visible only to that organization (and platform admins).
+    if current_user.role != UserRole.ADMIN and current_user.organization_id != org_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found")
 
     org = await db.get(DBOrganization, org_id)
     if not org:
@@ -57,7 +55,7 @@ async def update_member_role(
     try:
         role_enum = UserRole(new_role)
     except ValueError:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid role.")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid role.")
 
     if role_enum == UserRole.ADMIN:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Use system admin endpoints to assign ADMIN role")
@@ -198,6 +196,8 @@ async def get_org_details(
         "id": org.id,
         "name": org.name,
         "ai_battery_save_mode": org.ai_battery_save_mode,
+        "require_mfa": bool(org.require_mfa),
+        "ai_processing_policy": org.ai_processing_policy or "allowed",
         "created_at": org.created_at,
         "member_count": sum(role_counts.values()),
         "role_distribution": {role.value if role else "unassigned": count for role, count in role_counts.items()},
@@ -223,3 +223,70 @@ async def update_org_settings(
     await db.refresh(org)
 
     return {"id": org.id, "name": org.name, "ai_battery_save_mode": org.ai_battery_save_mode}
+
+
+
+# ── Firm security & AI data policy (org admins of their own firm) ────────
+from typing import Literal  # noqa: E402
+
+from pydantic import BaseModel  # noqa: E402
+
+from app.services.audit import log_audit  # noqa: E402
+
+
+class SecurityPolicyUpdate(BaseModel):
+    require_mfa: bool
+
+
+class AIPolicyUpdate(BaseModel):
+    policy: Literal["allowed", "redacted", "self_hosted_only"]
+
+
+async def _own_org_for_admin(db: AsyncSession, org_id: int, current_user: DBUser) -> DBOrganization:
+    if current_user.organization_id != org_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found")
+    org = await db.get(DBOrganization, org_id)
+    if not org:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found")
+    return org
+
+
+@router.patch("/{org_id}/security", response_model=dict)
+async def update_security_policy(
+    org_id: int,
+    body: SecurityPolicyUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: DBUser = Depends(RoleChecker([UserRole.ORG_ADMIN])),
+):
+    org = await _own_org_for_admin(db, org_id, current_user)
+    if body.require_mfa and not current_user.mfa_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Enable two-factor authentication on your own account before requiring it for the firm.",
+        )
+    org.require_mfa = body.require_mfa
+    await db.commit()
+    from app.core.dependencies import invalidate_org_policy_cache
+
+    invalidate_org_policy_cache(org.id)
+    await log_audit(db, event_type="org_security_policy_updated", organization_id=org.id, user_id=current_user.id,
+                    resource_type="organization", resource_id=str(org.id), metadata_json={"require_mfa": body.require_mfa})
+    return {"require_mfa": bool(org.require_mfa)}
+
+
+@router.patch("/{org_id}/ai-policy", response_model=dict)
+async def update_ai_policy(
+    org_id: int,
+    body: AIPolicyUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: DBUser = Depends(RoleChecker([UserRole.ORG_ADMIN])),
+):
+    org = await _own_org_for_admin(db, org_id, current_user)
+    org.ai_processing_policy = body.policy
+    await db.commit()
+    from app.services.ai_policy import invalidate_policy_cache
+
+    invalidate_policy_cache(org.id)
+    await log_audit(db, event_type="org_ai_policy_updated", organization_id=org.id, user_id=current_user.id,
+                    resource_type="organization", resource_id=str(org.id), metadata_json={"policy": body.policy})
+    return {"ai_processing_policy": org.ai_processing_policy}

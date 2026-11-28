@@ -1,9 +1,9 @@
-from typing import List, Annotated
+from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.dependencies import get_db, get_current_active_superuser, get_current_active_user, RoleChecker
+from app.core.dependencies import get_db, RoleChecker
 from app.schemas.user import UserCreate, UserUpdate, User as UserSchema
 from app.crud.user import user_crud
 from app.db.models.user import User as DBUser, UserRole
@@ -51,7 +51,6 @@ async def read_user_me(
     """
     from sqlalchemy.orm import selectinload
     from sqlalchemy import select
-    from app.db.models.organization import Organization
     
     # Fetch user with organization relationship
     result = await db.execute(

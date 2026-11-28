@@ -1,11 +1,10 @@
-from typing import List, Annotated, Optional, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, or_
+from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from app.core.dependencies import get_db, get_current_active_user, RoleChecker, apply_user_org_filter
-from app.db.models.user import User as DBUser, UserRole
+from app.core.dependencies import get_db, get_current_active_user, apply_user_org_filter
+from app.db.models.user import User as DBUser
 from app.db.models.document import Document as DBDocument
 from app.db.models.case import Case as DBCase
 from app.db.models.client import Client as DBClient
@@ -43,15 +42,10 @@ async def global_search(
     
     # 3. Search Clients (by name)
     client_query = select(DBClient).filter(DBClient.name.ilike(f"%{query}%"))
-    # Clients only have organization_id filter
-    if user_role != "admin" and user_role != UserRole.ADMIN.value:
-        if user_org_id is not None:
-            client_query = client_query.where(DBClient.organization_id == user_org_id)
-        else:
-            # Independent users shouldn't really have clients in this schema yet, 
-            # but we'll return nothing for now to be safe
-            return GlobalSearchResult()
-            
+    # Clients are always organization-scoped (no admin bypass).
+    if user_org_id is None:
+        return GlobalSearchResult()
+    client_query = client_query.where(DBClient.organization_id == user_org_id)
     client_query = client_query.limit(limit_per_type)
 
     # Execute all queries

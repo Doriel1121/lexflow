@@ -30,3 +30,6 @@ from .legal_workflow import (
 
 from app.db.models.ai_usage_event import AIUsageEvent
 from app.db.models.system_analytics import SystemEvent, SystemMetricsDaily, TenantCohort
+from app.db.models.identity import UserIdentity  # noqa: F401,E402
+from app.db.models.legal_source import LegalSource, LegalSourceSection  # noqa: F401,E402
+from app.db.models.court_connector import ConnectorToken, CourtCaseLink, CourtDocument  # noqa: F401,E402

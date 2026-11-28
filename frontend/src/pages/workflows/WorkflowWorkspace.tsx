@@ -6,6 +6,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import { useConfirm } from "../../context/ConfirmContext";
+import { getDocumentDownloadUrl } from "../../services/documents";
 import { useWorkflow } from "../../hooks/useWorkflow";
 import { useWorkflowSocket } from "../../hooks/useWorkflowSocket";
 import { WorkflowHeader } from "../../components/workflows/WorkflowHeader";
@@ -13,6 +16,7 @@ import { WorkflowStepper } from "../../components/workflows/WorkflowStepper";
 import { WorkflowActivityRail } from "../../components/workflows/WorkflowActivityRail";
 import { SplitReviewWorkspace } from "../../components/workflows/SplitReviewWorkspace";
 import { BundleAssemblyPanel } from "../../components/workflows/BundleAssemblyPanel";
+import { FilingPanel } from "../../components/workflows/FilingPanel";
 import workflowsApi, {
   CourtBundleSummary,
   LegalDraft,
@@ -25,6 +29,8 @@ export default function WorkflowWorkspace() {
     workflowId: string;
   }>();
   const navigate = useNavigate();
+  const { t } = useTranslation();
+  const { confirm } = useConfirm();
   const parsedWorkflowId = workflowId ? parseInt(workflowId, 10) : null;
 
   const [wsConnected, setWsConnected] = useState(false);
@@ -51,6 +57,29 @@ export default function WorkflowWorkspace() {
 
   useWorkflowSocket(parsedWorkflowId, handleSocketEvent);
 
+  // Fresh short-lived inline URL for the source document (never cached).
+  const sourceDocumentId = workflow?.source_document_id ?? null;
+  const [sourceDocumentUrl, setSourceDocumentUrl] = useState<string | null>(null);
+  const [sourceDocumentName, setSourceDocumentName] = useState<string | null>(null);
+  useEffect(() => {
+    setSourceDocumentUrl(null);
+    setSourceDocumentName(null);
+    if (!sourceDocumentId) return;
+    let cancelled = false;
+    getDocumentDownloadUrl(sourceDocumentId, "inline")
+      .then(({ url, filename }) => {
+        if (cancelled) return;
+        setSourceDocumentName(filename);
+        if (/\.pdf$/i.test(filename)) setSourceDocumentUrl(url);
+      })
+      .catch(() => {
+        /* preview is optional */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sourceDocumentId]);
+
   // Active draft from the workflow
   const activeDraft: LegalDraft | null =
     workflow?.active_draft_id
@@ -74,7 +103,11 @@ export default function WorkflowWorkspace() {
 
   const handleCancel = useCallback(async () => {
     if (!parsedWorkflowId) return;
-    if (!confirm("Cancel this workflow?")) return;
+    const ok = await confirm(t("workflows.cancelConfirm"), {
+      variant: "warning",
+      confirmLabel: t("workflows.cancel"),
+    });
+    if (!ok) return;
     setActionLoading(true);
     try {
       await workflowsApi.cancelWorkflow(parsedWorkflowId);
@@ -82,7 +115,7 @@ export default function WorkflowWorkspace() {
     } finally {
       setActionLoading(false);
     }
-  }, [parsedWorkflowId, refresh]);
+  }, [parsedWorkflowId, refresh, confirm, t]);
 
   const handleRetryStep = useCallback(
     async (stepKey: string) => {
@@ -125,10 +158,10 @@ export default function WorkflowWorkspace() {
 
   if (loading && !workflow) {
     return (
-      <div className="flex items-center justify-center min-h-screen bg-slate-50">
+      <div className="flex items-center justify-center min-h-[50vh] bg-slate-50" role="status">
         <div className="flex flex-col items-center gap-4">
-          <div className="w-10 h-10 rounded-full border-4 border-slate-200 border-t-blue-600 animate-spin" />
-          <p className="text-sm text-slate-500">Loading workflow…</p>
+          <div className="w-10 h-10 rounded-full border-4 border-slate-200 border-t-blue-600 animate-spin" aria-hidden="true" />
+          <p className="text-sm text-slate-600">{t("workflows.loading")}</p>
         </div>
       </div>
     );
@@ -136,16 +169,17 @@ export default function WorkflowWorkspace() {
 
   if (error || !workflow) {
     return (
-      <div className="flex items-center justify-center min-h-screen bg-slate-50">
-        <div className="text-center">
-          <p className="text-red-600 font-medium mb-2">
-            {error || "Workflow not found"}
+      <div className="flex items-center justify-center min-h-[50vh] bg-slate-50">
+        <div className="text-center" role="alert">
+          <p className="text-red-700 font-medium mb-2">
+            {error || t("workflows.notFound")}
           </p>
           <button
+            type="button"
             onClick={() => navigate(`/cases/${caseId}`)}
-            className="text-sm text-blue-600 hover:underline"
+            className="text-sm text-blue-700 hover:underline"
           >
-            ← Back to Case
+            {t("workflows.backToCase")}
           </button>
         </div>
       </div>
@@ -153,27 +187,21 @@ export default function WorkflowWorkspace() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="bg-slate-50">
       {/* Page container */}
       <div className="max-w-7xl mx-auto px-4 py-6 space-y-5">
         {/* Breadcrumb */}
-        <nav className="flex items-center gap-2 text-sm text-slate-500">
-          <button
-            onClick={() => navigate("/cases")}
-            className="hover:text-slate-700"
-          >
-            Cases
+        <nav aria-label={t("workflows.breadcrumb")} className="flex items-center gap-2 text-sm text-slate-600">
+          <button type="button" onClick={() => navigate("/cases")} className="hover:text-slate-800">
+            {t("nav.cases")}
           </button>
-          <span>/</span>
-          <button
-            onClick={() => navigate(`/cases/${caseId}`)}
-            className="hover:text-slate-700"
-          >
-            Case #{caseId}
+          <span aria-hidden="true">/</span>
+          <button type="button" onClick={() => navigate(`/cases/${caseId}`)} className="hover:text-slate-800">
+            {t("documentList.caseNumber", { id: caseId })}
           </button>
-          <span>/</span>
-          <span className="text-slate-800 font-medium">
-            Workflow #{workflow.id}
+          <span aria-hidden="true">/</span>
+          <span className="text-slate-800 font-medium" aria-current="page">
+            {t("workflows.workflowNumber", { id: workflow.id })}
           </span>
         </nav>
 
@@ -196,9 +224,7 @@ export default function WorkflowWorkspace() {
         {/* Error display */}
         {workflow.error && (
           <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3">
-            <p className="text-sm font-medium text-red-700">
-              Workflow Error
-            </p>
+            <p className="text-sm font-medium text-red-700">{t("workflows.error")}</p>
             <pre className="mt-1 text-xs text-red-600 whitespace-pre-wrap">
               {JSON.stringify(workflow.error, null, 2)}
             </pre>
@@ -209,13 +235,16 @@ export default function WorkflowWorkspace() {
         <SplitReviewWorkspace
           workflow={workflow}
           draft={activeDraft}
-          documentUrl={null} /* TODO: fetch from document API */
+          documentUrl={sourceDocumentUrl}
           documentOcrText={null} /* TODO: fetch from document content */
-          documentFilename={null}
+          documentFilename={sourceDocumentName}
           onDraftApproved={handleDraftApproved}
           onRevisionRequested={handleRevisionRequested}
           onDraftSaved={handleDraftSaved}
         />
+
+        {/* Exhibits (before assembly), checklist and filing record (after) */}
+        <FilingPanel workflow={workflow} onChanged={refresh} />
 
         {/* Bundle assembly panel */}
         <BundleAssemblyPanel
@@ -231,15 +260,16 @@ export default function WorkflowWorkspace() {
         <div className="flex justify-end">
           <span
             className={`inline-flex items-center gap-1.5 text-xs ${
-              wsConnected ? "text-emerald-600" : "text-amber-500"
+              wsConnected ? "text-emerald-700" : "text-amber-700"
             }`}
           >
             <span
+              aria-hidden="true"
               className={`w-1.5 h-1.5 rounded-full ${
                 wsConnected ? "bg-emerald-500" : "bg-amber-400"
               }`}
             />
-            {wsConnected ? "Live" : "Polling (5s)"}
+            {wsConnected ? t("workflows.live") : t("workflows.polling")}
           </span>
         </div>
       </div>

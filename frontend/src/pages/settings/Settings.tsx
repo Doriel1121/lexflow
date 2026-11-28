@@ -1,9 +1,20 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
+import { useSearchParams } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import api from "../../services/api";
 import { useAuth } from "../../context/AuthContext";
 import { useTranslation } from "react-i18next";
 import { useSnackbar } from "../../context/SnackbarContext";
 import { useConfirm } from "../../context/ConfirmContext";
+import { ChangePasswordSection } from "./ChangePasswordSection";
+import { TwoFactorSection } from "./TwoFactorSection";
+import { ConnectedAccountsSection } from "./ConnectedAccountsSection";
+import { NetHaMishpatConnectorSection } from "./NetHaMishpatConnectorSection";
+import { featureFlags } from "../../lib/featureFlags";
+import { OrgSecurityCard } from "./OrgSecurityCard";
+import { linkErrorMessage } from "../../lib/authMessages";
+import { queryKeys } from "../../lib/queryClient";
+import { SSO_PROVIDERS, type SsoProvider } from "../../services/auth";
 import {
   User,
   Mail,
@@ -48,6 +59,33 @@ const SettingsPage: React.FC = () => {
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [batterySave, setBatterySave] = useState(false);
   const [updatingBattery, setUpdatingBattery] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const queryClient = useQueryClient();
+  const handledLinkResultRef = useRef<string | null>(null);
+
+  // Back from the provider after "Connect": ?linked=<provider> or ?link_error=<code>.
+  useEffect(() => {
+    const linked = searchParams.get("linked");
+    const linkError = searchParams.get("link_error");
+    if (!linked && !linkError) return;
+    const key = `${linked ?? ""}|${linkError ?? ""}`;
+    if (handledLinkResultRef.current !== key) {
+      handledLinkResultRef.current = key;
+      if (linked) {
+        const provider = SSO_PROVIDERS.includes(linked as SsoProvider)
+          ? t(`connectedAccounts.providers.${linked}`)
+          : linked;
+        showSnackbar(t("connectedAccounts.linkedSuccess", { provider }), { type: "success" });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.identities });
+      } else if (linkError) {
+        showSnackbar(linkErrorMessage(linkError, t), { type: "error" });
+      }
+    }
+    const cleaned = new URLSearchParams(searchParams);
+    cleaned.delete("linked");
+    cleaned.delete("link_error");
+    setSearchParams(cleaned, { replace: true });
+  }, [searchParams, setSearchParams, showSnackbar, t, queryClient]);
 
   useEffect(() => {
     fetchEmailConfigs();
@@ -183,7 +221,7 @@ const SettingsPage: React.FC = () => {
         <h1 className="text-3xl font-serif font-bold text-slate-800 tracking-tight">
           {t("settingsPage.title")}
         </h1>
-        <p className="text-sm text-slate-400 mt-1">
+        <p className="text-sm text-slate-500 mt-1">
           {t("settingsPage.subtitle")}
         </p>
       </div>
@@ -191,7 +229,7 @@ const SettingsPage: React.FC = () => {
       {/* Profile Card */}
       <div className="bg-white rounded-2xl p-6">
         <div className="flex items-center gap-4 mb-5">
-          <User className="h-5 w-5 text-slate-400" />
+          <User className="h-5 w-5 text-slate-500" />
           <h2 className="font-semibold text-slate-700">
             {t("settingsPage.profile")}
           </h2>
@@ -210,7 +248,8 @@ const SettingsPage: React.FC = () => {
             </span>
           </div>
           <button
-            onClick={logout}
+            type="button"
+            onClick={() => void logout()}
             className="ms-auto flex items-center gap-2 text-sm text-red-500 hover:text-red-600 font-medium transition-colors"
           >
             <LogOut className="h-4 w-4" />
@@ -237,12 +276,12 @@ const SettingsPage: React.FC = () => {
                 <h2 className="font-semibold text-slate-700 flex items-center gap-2">
                   AI Battery Save Mode
                   {batterySave && (
-                    <span className="text-[10px] bg-emerald-500 text-white px-1.5 py-0.5 rounded-full font-bold uppercase tracking-wider">
+                    <span className="text-xs bg-emerald-500 text-white px-1.5 py-0.5 rounded-full font-bold uppercase tracking-wider">
                       Active
                     </span>
                   )}
                 </h2>
-                <p className="text-xs text-slate-400 mt-1 max-w-md">
+                <p className="text-xs text-slate-500 mt-1 max-w-md">
                   When enabled, AI will only analyze a sample of document pages
                   to save API tokens and reduce costs. Best for large documents
                   and restricted quotas.
@@ -266,7 +305,7 @@ const SettingsPage: React.FC = () => {
       <div className="bg-white rounded-2xl p-6">
         <div className="flex items-center justify-between mb-2">
           <div className="flex items-center gap-3">
-            <Inbox className="h-5 w-5 text-slate-400" />
+            <Inbox className="h-5 w-5 text-slate-500" />
             <h2 className="font-semibold text-slate-700">
               {t("settingsPage.emailIntake")}
             </h2>
@@ -280,7 +319,7 @@ const SettingsPage: React.FC = () => {
           </button>
         </div>
 
-        <p className="text-sm text-slate-400 mb-5">
+        <p className="text-sm text-slate-500 mb-5">
           {t("settingsPage.emailIntakeDesc")}
         </p>
 
@@ -293,7 +332,7 @@ const SettingsPage: React.FC = () => {
             <label className="block text-sm font-medium text-slate-600 mb-1.5">
               {t("settingsPage.addForm.label")}
             </label>
-            <p className="text-xs text-slate-400 mb-3">
+            <p className="text-xs text-slate-500 mb-3">
               {t("settingsPage.addForm.help")}
             </p>
             <div className="flex gap-2">
@@ -327,11 +366,11 @@ const SettingsPage: React.FC = () => {
 
         {/* Email config cards */}
         {loading ? (
-          <div className="text-center py-8 text-slate-400 text-sm">
+          <div className="text-center py-8 text-slate-500 text-sm">
             {t("settingsPage.loading")}
           </div>
         ) : emailConfigs.length === 0 ? (
-          <div className="text-center py-8 text-slate-400 text-sm">
+          <div className="text-center py-8 text-slate-500 text-sm">
             {t("settingsPage.noEmails")}
           </div>
         ) : (
@@ -350,9 +389,9 @@ const SettingsPage: React.FC = () => {
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 mb-1">
-                        <Mail className="h-4 w-4 text-slate-400 shrink-0" />
+                        <Mail className="h-4 w-4 text-slate-500 shrink-0" />
                         <div className="min-w-0">
-                          <p className="text-[11px] uppercase tracking-wide text-slate-400 font-semibold">
+                          <p className="text-xs uppercase tracking-wide text-slate-500 font-semibold">
                             {t("settingsPage.sourceMailbox")}
                           </p>
                           <span className="text-sm font-semibold text-slate-700 truncate block">
@@ -364,7 +403,7 @@ const SettingsPage: React.FC = () => {
                             {t("status.active")}
                           </span>
                         ) : (
-                          <span className="text-xs font-semibold text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">
+                          <span className="text-xs font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
                             {t("status.paused")}
                           </span>
                         )}
@@ -373,7 +412,7 @@ const SettingsPage: React.FC = () => {
                       {/* Generated receiving address */}
                       {inboundAddress && (
                         <div className="mt-3">
-                          <p className="text-[11px] uppercase tracking-wide text-slate-400 font-semibold mb-1">
+                          <p className="text-xs uppercase tracking-wide text-slate-500 font-semibold mb-1">
                             {t("settingsPage.generatedAddress")}
                           </p>
                           <div className="flex items-center gap-2">
@@ -403,7 +442,7 @@ const SettingsPage: React.FC = () => {
                       )}
 
                       {/* Stats row */}
-                      <div className="flex items-center gap-4 mt-2.5 text-xs text-slate-400">
+                      <div className="flex items-center gap-4 mt-2.5 text-xs text-slate-500">
                         <span className="flex items-center gap-1">
                           <FileCheck className="h-3 w-3" />
                           {t("settingsPage.docsIngested", {
@@ -432,7 +471,7 @@ const SettingsPage: React.FC = () => {
                             ? t("settingsPage.pauseIngestion")
                             : t("settingsPage.enableIngestion")
                         }
-                        className="p-2 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition"
+                        className="p-2 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-600 transition"
                       >
                         {cfg.ingestion_enabled ? (
                           <ToggleRight className="h-5 w-5 text-emerald-500" />
@@ -443,7 +482,7 @@ const SettingsPage: React.FC = () => {
                       <button
                         onClick={() => handleDelete(cfg.id)}
                         title={t("settingsPage.removeEmail")}
-                        className="p-2 rounded-lg hover:bg-red-50 text-slate-400 hover:text-red-500 transition"
+                        className="p-2 rounded-lg hover:bg-red-50 text-slate-500 hover:text-red-500 transition"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
@@ -473,15 +512,28 @@ const SettingsPage: React.FC = () => {
       {/* Security */}
       <div className="bg-white rounded-2xl p-6">
         <div className="flex items-center gap-3 mb-4">
-          <Shield className="h-5 w-5 text-slate-400" />
+          <Shield className="h-5 w-5 text-slate-500" />
           <h2 className="font-semibold text-slate-700">
             {t("settingsPage.security")}
           </h2>
         </div>
-        <p className="text-sm text-slate-500">
+        <p className="text-sm text-slate-600">
           {t("settingsPage.securityDesc")}
         </p>
+        <ChangePasswordSection />
       </div>
+
+      {/* Two-factor authentication (every user) */}
+      <TwoFactorSection />
+
+      {/* Microsoft / Google sign-in linking */}
+      <ConnectedAccountsSection />
+
+      {/* נט המשפט Connector: pairing, devices, court case links */}
+      {featureFlags.legalWorkflows && user?.role !== "viewer" && <NetHaMishpatConnectorSection />}
+
+      {/* Firm security: require MFA + AI data policy (org admins) */}
+      {user?.role === "org_admin" && <OrgSecurityCard />}
     </div>
   );
 };

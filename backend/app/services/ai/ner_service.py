@@ -1,7 +1,7 @@
 import spacy
 import re
-import dateparser
-from typing import List, Dict, Any, Optional
+from app.services.israeli_entities import parse_legal_date
+from typing import List, Dict, Any
 from datetime import datetime, timedelta
 from app.db.models.deadline import DeadlineType
 
@@ -46,6 +46,35 @@ class NERService:
         hebrew_chars = len(re.findall(r'[\u0590-\u05FF]', text))
         return hebrew_chars > len(text) * 0.2
 
+    # A date is a deadline only when the sentence says so. Documents are full of reference
+    # dates — "contract dated 03.05.2025", "invoice of 03.09.2026", the letter's own date,
+    # "given today, 27.11.2026" — and treating those as deadlines produced alarms such as
+    # "deadline overdue by 574 days".
+    _DEADLINE_CUES = (
+        "עד ליום", "עד יום", "עד לתאריך", "עד ה", "עד ל", "לא יאוחר", "לכל המאוחר", "יתקיים", "יתקיימו",
+        "ייערך", "תיערך", "מועד אחרון", "המועד האחרון", "דיון", "קדם משפט", "ישיבת", "תוגש", "יוגש",
+        "יוגשו", "יגיש", "תגיש", "להגיש", "ישולם", "ישולמו", "לשלם", "בתוקף עד", "יפקע", "תפקע", "ימסור",
+        "תימסר", "יימסר",
+        "by ", "no later than", "on or before", "until", "deadline", "due", "hearing", "scheduled",
+        "expires", "before ", "must be filed", "shall be filed",
+    )
+    _REFERENCE_CUES = (
+        "מיום", "מתאריך", "נחתם", "שנחתם", "ניתנה", "ניתן היום", "נערך", "שנערך", "מכתבכם", "מכתבנו",
+        "dated", "signed", "of ", "from ", "since ", "issued",
+    )
+
+    def _has_deadline_context(self, text: str, start: int, end: int) -> bool:
+        before = text[max(0, start - 60):start]
+        # Stay within the sentence (Hebrew lines often wrap mid-sentence, so only ". " ends it).
+        cut = max(before.rfind(". "), before.rfind("\n\n"))
+        if cut >= 0:
+            before = before[cut + 1:]
+        lowered = before.lower()
+        if any(cue in lowered[-16:] for cue in self._REFERENCE_CUES):
+            return False
+        after = text[end:end + 25].lower()
+        return any(cue in lowered for cue in self._DEADLINE_CUES) or "בשעה" in after or " at " in after
+
     def _is_valid_deadline_date(self, date_obj: datetime) -> bool:
         """Check if date is within realistic legal deadline range."""
         today = datetime.now()
@@ -79,8 +108,12 @@ class NERService:
         for ent in doc.ents:
             if ent.label_ == "DATE":
                 # Attempt to parse date
-                parsed_date = dateparser.parse(ent.text, settings={'PREFER_DATES_FROM': 'future'})
-                if parsed_date and self._is_valid_deadline_date(parsed_date):
+                parsed_date = parse_legal_date(ent.text)
+                if (
+                    parsed_date
+                    and self._is_valid_deadline_date(parsed_date)
+                    and self._has_deadline_context(text, ent.start_char, ent.end_char)
+                ):
                     # Get the sentence containing the date for description
                     sentence = ent.sent.text.strip()
                     
@@ -128,9 +161,13 @@ class NERService:
         for pattern in patterns:
             for match in re.finditer(pattern, text):
                 date_str = match.group()
-                parsed_date = dateparser.parse(date_str, languages=['he'], settings={'PREFER_DATES_FROM': 'future'})
-                
-                if parsed_date and self._is_valid_deadline_date(parsed_date):
+                parsed_date = parse_legal_date(date_str)
+
+                if (
+                    parsed_date
+                    and self._is_valid_deadline_date(parsed_date)
+                    and self._has_deadline_context(text, match.start(), match.end())
+                ):
                     context_before = text[max(0, match.start() - 80):match.start()]
                     context_after = text[match.end():min(len(text), match.end() + 40)]
                     
@@ -164,8 +201,12 @@ class NERService:
         pattern = r'\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d{1,2},? \d{4}\b|\b\d{1,2}/\d{1,2}/\d{2,4}\b'
         for match in re.finditer(pattern, text, re.IGNORECASE):
             date_str = match.group()
-            parsed_date = dateparser.parse(date_str)
-            if parsed_date and self._is_valid_deadline_date(parsed_date):
+            parsed_date = parse_legal_date(date_str)
+            if (
+                parsed_date
+                and self._is_valid_deadline_date(parsed_date)
+                and self._has_deadline_context(text, match.start(), match.end())
+            ):
                 context_before = text[max(0, match.start() - 60):match.start()]
                 context_after = text[match.end():min(len(text), match.end() + 30)]
                 

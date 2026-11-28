@@ -20,7 +20,7 @@ export interface NotificationUpdateResult {
 
 export const notificationsService = {
   async getNotifications(skip: number = 0, limit: number = 100): Promise<NotificationOut[]> {
-    const response = await api.get('/v1/notifications', { params: { skip, limit } });
+    const response = await api.get('/v1/notifications/', { params: { skip, limit } });
     return response.data;
   },
 

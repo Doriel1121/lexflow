@@ -96,7 +96,8 @@ class CRUDCase:
         
         # This function assumes the document already exists and its case_id needs to be updated.
         # Alternatively, if a document is created for a case, its case_id would be set during creation.
-        db_document = await db.execute(select(DBDocument).filter(DBDocument.id == document_id)).scalars().first()
+        result = await db.execute(select(DBDocument).filter(DBDocument.id == document_id))
+        db_document = result.scalars().first()
         if not db_document:
             return None
         

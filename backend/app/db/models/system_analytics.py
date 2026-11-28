@@ -12,7 +12,7 @@ Design principles:
   - tenant_cohorts: monthly growth tracking (counts only, no identity)
 """
 
-from datetime import datetime, date
+from datetime import datetime
 from sqlalchemy import Column, Integer, BigInteger, Float, String, Date, DateTime, Index
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.sqlite import JSON  # fallback for dev SQLite
@@ -78,7 +78,7 @@ class SystemMetricsDaily(Base):
     __tablename__ = "system_metrics_daily"
 
     id                      = Column(Integer, primary_key=True, autoincrement=True)
-    metric_date             = Column(Date, nullable=False, unique=True, index=True)
+    metric_date             = Column(Date, nullable=False, unique=True)
 
     # Tenant counts
     total_orgs              = Column(Integer, default=0)
@@ -124,7 +124,7 @@ class TenantCohort(Base):
     __tablename__ = "tenant_cohorts"
 
     id              = Column(Integer, primary_key=True, autoincrement=True)
-    cohort_month    = Column(Date, nullable=False, unique=True, index=True)
+    cohort_month    = Column(Date, nullable=False, unique=True)
     # First day of month: e.g., date(2024, 3, 1)
 
     new_tenants     = Column(Integer, default=0)

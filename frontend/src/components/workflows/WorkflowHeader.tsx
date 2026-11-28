@@ -3,6 +3,7 @@
  * Displays the workflow title, status badge, assigned user, and action buttons.
  */
 
+import { useTranslation } from "react-i18next";
 import { Workflow } from "../../services/workflows";
 
 interface Props {
@@ -11,26 +12,6 @@ interface Props {
   onCancel?: () => void;
   loading?: boolean;
 }
-
-const STATUS_LABELS: Record<string, string> = {
-  CREATED: "Created",
-  INTAKE_RECEIVED: "Intake Received",
-  INGESTING: "Ingesting",
-  INGESTION_FAILED: "Ingestion Failed",
-  AI_ANALYZING: "AI Analyzing",
-  AI_DRAFTING: "AI Drafting",
-  AI_DRAFT_FAILED: "Draft Failed",
-  PENDING_HUMAN_REVIEW: "Pending Review",
-  IN_HUMAN_REVIEW: "In Review",
-  REVISION_REQUESTED: "Revision Requested",
-  APPROVED_FOR_ASSEMBLY: "Approved",
-  ASSEMBLING_BUNDLE: "Assembling Bundle",
-  ASSEMBLY_FAILED: "Assembly Failed",
-  READY_FOR_COURT_SUBMISSION: "Ready for Court",
-  SUBMITTED: "Submitted",
-  ARCHIVED: "Archived",
-  CANCELLED: "Cancelled",
-};
 
 const STATUS_COLORS: Record<string, string> = {
   CREATED: "bg-slate-100 text-slate-700",
@@ -61,7 +42,8 @@ const ACTIVE_STATES = new Set([
 ]);
 
 export function WorkflowHeader({ workflow, onStart, onCancel, loading }: Props) {
-  const statusLabel = STATUS_LABELS[workflow.status] ?? workflow.status;
+  const { t } = useTranslation();
+  const statusLabel = t(`workflows.status.${workflow.status}`, { defaultValue: workflow.status });
   const statusColor =
     STATUS_COLORS[workflow.status] ?? "bg-slate-100 text-slate-700";
   const isActive = ACTIVE_STATES.has(workflow.status);
@@ -75,21 +57,21 @@ export function WorkflowHeader({ workflow, onStart, onCancel, loading }: Props) 
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-3 flex-wrap">
           <h1 className="text-xl font-semibold text-slate-900 truncate">
-            Court Response Workflow
+            {t("workflows.headerTitle")}
           </h1>
           <span
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${statusColor}`}
           >
             {isActive && (
-              <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
+              <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" aria-hidden="true" />
             )}
             {statusLabel}
           </span>
         </div>
-        <p className="mt-1 text-sm text-slate-500">
-          Workflow #{workflow.id} · Case #{workflow.case_id}
+        <p className="mt-1 text-sm text-slate-600">
+          {t("workflows.headerSubtitle", { id: workflow.id, caseId: workflow.case_id })}
           {workflow.current_step_key && (
-            <span className="ml-2 font-mono text-xs text-slate-400">
+            <span className="ms-2 font-mono text-xs text-slate-600" dir="ltr">
               [{workflow.current_step_key}]
             </span>
           )}
@@ -100,21 +82,23 @@ export function WorkflowHeader({ workflow, onStart, onCancel, loading }: Props) 
         {canStart && (
           <button
             id="workflow-start-btn"
+            type="button"
             onClick={onStart}
             disabled={loading}
             className="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
-            {loading ? "Starting…" : "Start Workflow"}
+            {loading ? t("workflows.starting") : t("workflows.start")}
           </button>
         )}
         {canCancel && workflow.status !== "CREATED" && (
           <button
             id="workflow-cancel-btn"
+            type="button"
             onClick={onCancel}
             disabled={loading}
             className="px-4 py-2 rounded-lg border border-slate-200 text-slate-600 text-sm font-medium hover:bg-slate-50 disabled:opacity-50 transition-colors"
           >
-            Cancel
+            {t("workflows.cancel")}
           </button>
         )}
       </div>

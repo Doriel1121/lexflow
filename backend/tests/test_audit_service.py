@@ -1,35 +1,42 @@
-import pytest
-from unittest.mock import AsyncMock, MagicMock
-from app.services.audit import log_audit
-from app.db.models.user import User
+from app.services.audit import compute_audit_hash, log_audit, verify_audit_chain
 
-@pytest.mark.asyncio
-async def test_log_audit_success():
-    # Mock DB session
-    mock_db = AsyncMock()
-    
-    # Mock User
-    mock_user = User(id=1, email="test@example.com")
-    
-    # Call service
-    await log_audit(
-        db=mock_db,
-        user=mock_user,
-        action="test_action",
-        details={"foo": "bar"},
+
+async def test_log_audit_builds_a_verifiable_hash_chain(db_session, make_org, make_user):
+    org = await make_org()
+    user = await make_user(org)
+
+    first = await log_audit(
+        db_session,
+        event_type="test_action",
+        organization_id=org.id,
+        user_id=user.id,
+        metadata_json={"foo": "bar"},
         ip_address="127.0.0.1",
-        user_agent="pytest"
+        user_agent="pytest",
     )
-    
-    # Verify DB add and commit called
-    mock_db.add.assert_called_once()
-    mock_db.commit.assert_called_once()
-    mock_db.refresh.assert_called_once()
-    
-    # Verify call args
-    call_args = mock_db.add.call_args
-    audit_log = call_args[0][0]
-    assert audit_log.user_id == 1
-    assert audit_log.action == "test_action"
-    assert audit_log.details == {"foo": "bar"}
-    assert audit_log.ip_address == "127.0.0.1"
+    second = await log_audit(db_session, event_type="second_action", organization_id=org.id, user_id=user.id)
+
+    assert first.previous_hash == "GENESIS"
+    assert second.previous_hash == first.hash
+    assert first.hash == compute_audit_hash(
+        organization_id=org.id,
+        user_id=user.id,
+        event_type="test_action",
+        resource_type=None,
+        resource_id=None,
+        http_method=None,
+        path=None,
+        status_code=None,
+        timestamp_iso=first.timestamp.isoformat(),
+        previous_hash="GENESIS",
+    )
+    assert await verify_audit_chain(db_session, org.id) is True
+
+
+async def test_audit_chain_detects_tampering(db_session, make_org, make_user):
+    org = await make_org()
+    user = await make_user(org)
+    entry = await log_audit(db_session, event_type="original", organization_id=org.id, user_id=user.id)
+    entry.event_type = "tampered"
+    await db_session.flush()
+    assert await verify_audit_chain(db_session, org.id) is False

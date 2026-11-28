@@ -4,6 +4,7 @@
  */
 
 import { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { Workflow, WorkflowStep } from "../../services/workflows";
 
 const STEP_LABELS: Record<string, string> = {
@@ -26,23 +27,23 @@ const STEP_LABELS: Record<string, string> = {
 
 const STEP_GROUPS = [
   {
-    label: "Intake",
+    label: "intake",
     keys: ["intake.capture", "intake.persist_source_document"],
   },
   {
-    label: "Processing",
+    label: "processing",
     keys: ["document.ocr", "document.ai_analysis"],
   },
   {
-    label: "Drafting",
+    label: "drafting",
     keys: ["draft.generate", "draft.normalize_to_editor_doc"],
   },
   {
-    label: "Review",
+    label: "review",
     keys: ["review.human_edit", "review.approve"],
   },
   {
-    label: "Bundle",
+    label: "bundle",
     keys: [
       "bundle.collect_attachments",
       "bundle.redact",
@@ -93,9 +94,9 @@ function stepColor(status: string, isCurrent: boolean): string {
     case "WAITING_FOR_HUMAN":
       return "border-amber-500 bg-amber-100 text-amber-700";
     case "SKIPPED":
-      return "border-slate-300 bg-slate-100 text-slate-400";
+      return "border-slate-300 bg-slate-100 text-slate-600";
     default:
-      return "border-slate-200 bg-white text-slate-400";
+      return "border-slate-200 bg-white text-slate-600";
   }
 }
 
@@ -104,7 +105,11 @@ interface Props {
   onRetryStep?: (stepKey: string) => void;
 }
 
+/** Locale key for a step, e.g. "draft.generate" → "workflows.steps.draft_generate". */
+const stepKeyToI18n = (key: string) => `workflows.steps.${key.replace(/\./g, "_")}`;
+
 export function WorkflowStepper({ workflow, onRetryStep }: Props) {
+  const { t } = useTranslation();
   const stepsByKey = Object.fromEntries(
     (workflow.steps || []).map((s) => [s.step_key, s])
   );
@@ -113,14 +118,14 @@ export function WorkflowStepper({ workflow, onRetryStep }: Props) {
     <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
       <div className="px-4 py-3 border-b border-slate-100 bg-slate-50">
         <h2 className="text-sm font-semibold text-slate-700 uppercase tracking-wide">
-          Pipeline Progress
+          {t("workflows.pipelineProgress")}
         </h2>
       </div>
       <div className="p-4 space-y-4">
         {STEP_GROUPS.map((group) => (
           <div key={group.label}>
-            <p className="text-xs font-medium text-slate-500 uppercase tracking-wide mb-2">
-              {group.label}
+            <p className="text-xs font-medium text-slate-600 uppercase tracking-wide mb-2">
+              {t(`workflows.groups.${group.label}`)}
             </p>
             <div className="flex flex-wrap gap-2">
               {group.keys.map((key) => {
@@ -128,24 +133,26 @@ export function WorkflowStepper({ workflow, onRetryStep }: Props) {
                 if (!step) return null;
                 const isCurrent = workflow.current_step_key === key;
                 const color = stepColor(step.status, isCurrent);
-                const label = STEP_LABELS[key] ?? key;
+                const label = t(stepKeyToI18n(key), { defaultValue: STEP_LABELS[key] ?? key });
+                const statusLabel = t(`workflows.stepStatus.${step.status}`, { defaultValue: step.status });
 
                 return (
                   <div
                     key={key}
                     id={`step-${key.replace(/\./g, "-")}`}
                     className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-all ${color} ${isCurrent ? "ring-2 ring-offset-1 ring-blue-400" : ""}`}
-                    title={`${label}: ${step.status}${step.attempt_count > 1 ? ` (attempt ${step.attempt_count})` : ""}`}
+                    title={`${label}: ${statusLabel}${step.attempt_count > 1 ? ` (${t("workflows.attempt", { count: step.attempt_count })})` : ""}`}
                   >
                     {stepIcon(step.status)}
                     <span>{label}</span>
                     {step.status === "FAILED" && onRetryStep && (
                       <button
+                        type="button"
                         onClick={() => onRetryStep(key)}
-                        className="ml-1 underline text-current hover:no-underline"
-                        title="Retry step"
+                        className="ms-1 underline text-current hover:no-underline"
+                        aria-label={t("workflows.retryStep", { step: label })}
                       >
-                        Retry
+                        {t("workflows.retry")}
                       </button>
                     )}
                   </div>

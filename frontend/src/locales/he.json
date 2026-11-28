@@ -16,7 +16,11 @@
         "noResults": "לא נמצאו תוצאות",
         "error": "אירעה שגיאה",
         "success": "הצלחה",
-        "criticalDeadline": "פניה קריטית"
+        "criticalDeadline": "מועד קריטי",
+        "loadingApp": "טוען את LexFlow…",
+        "refresh": "רענון",
+        "filters": "מסננים",
+        "saving": "שומר…"
     },
     "nav": {
         "dashboard": "לוח בקרה",
@@ -39,12 +43,18 @@
         "usersRoles": "משתמשים ותפקידים",
         "aiUsage": "שימוש ב-AI",
         "orgAIUsage": "שימוש AI בארגון",
-        "signOut": "התנתק"
+        "signOut": "התנתק",
+        "openMenu": "פתיחת תפריט",
+        "closeMenu": "סגירת תפריט",
+        "mainNavigation": "ניווט ראשי",
+        "skipToContent": "דילוג לתוכן הראשי"
     },
     "header": {
         "searchPlaceholder": "חיפוש תיקים, מסמכים…",
         "newCase": "תיק חדש",
-        "orgAdmin": "מנהל ארגון"
+        "orgAdmin": "מנהל ארגון",
+        "systemAdmin": "מנהל מערכת",
+        "userMenu": "תפריט משתמש"
     },
     "sidebar": {
         "systemAdminMode": "⚙ מצב מנהל מערכת"
@@ -191,7 +201,13 @@
         "email": "דואר אלקטרוני",
         "status": "סטטוס",
         "active": "פעיל",
-        "pending": "ממתין"
+        "pending": "ממתין",
+        "inviteSent": "ההזמנה נשלחה אל {{email}}",
+        "inviteFailed": "שליחת ההזמנה נכשלה",
+        "inviteEmailNotSent": "ההזמנה עבור {{email}} נוצרה, אך לא ניתן היה לשלוח את הדוא״ל. שתפו איתם את הקישור שלהלן ישירות.",
+        "inviteLinkLabel": "קישור הזמנה",
+        "copyLink": "העתקת קישור",
+        "copied": "הועתק"
     },
     "auditLogs": {
         "title": "יומן ביקורת ארגוני",
@@ -228,7 +244,7 @@
         "register": "הירשם",
         "registerOrganization": "הירשם בארגון שלך",
         "welcomeBack": "ברוך שובך",
-        "signInToContinue": "התחבר כדי להמשיך ל-LegalOS",
+        "signInToContinue": "התחברו כדי להמשיך ל-LexFlow",
         "signInToWorkspace": "התחבר למרחב העבודה שלך כדי להמשיך.",
         "createWorkspace": "צור את מרחב העבודה שלך",
         "createWorkspaceButton": "צור מרחב עבודה",
@@ -242,10 +258,64 @@
         "workEmailPlaceholder": "jane@acmelegal.com",
         "adminAccount": "חשבון מנהל",
         "confirmPassword": "אשר",
-        "passwordConfirmPlaceholder": "לפחות 8 תווים",
+        "passwordConfirmPlaceholder": "לפחות 10 תווים",
         "passwordRepeatPlaceholder": "חזור על סיסמה חדשה",
         "passwordsDoNotMatch": "הסיסמאות אינן תואמות",
-        "registrationFailed": "ההרשמה נכשלה. אנא נסה שוב."
+        "registrationFailed": "ההרשמה נכשלה. אנא נסה שוב.",
+        "tagline": "מערכת הפעלה משפטית",
+        "sessionExpired": "פג תוקף ההתחברות. יש להתחבר מחדש.",
+        "tooManyAttempts": "יותר מדי ניסיונות התחברות. נסו שוב בעוד {{seconds}} שניות.",
+        "tooManyAttemptsGeneric": "יותר מדי ניסיונות התחברות. נסו שוב מאוחר יותר.",
+        "invalidCredentials": "כתובת דוא״ל או סיסמה שגויים.",
+        "oauthFailed": "ההתחברות דרך הספק החיצוני נכשלה. נסו שוב.",
+        "invitationAccepted": "החשבון נוצר. אפשר להתחבר עכשיו.",
+        "passwordResetDone": "הסיסמה אופסה. התחברו עם הסיסמה החדשה.",
+        "completingSignIn": "משלים התחברות…",
+        "forgotTitle": "איפוס סיסמה",
+        "forgotDescription": "הזינו את כתובת הדוא״ל של העבודה ונשלח אליכם קישור לאיפוס הסיסמה.",
+        "sendResetLink": "שליחת קישור לאיפוס",
+        "resetLinkSent": "אם קיים חשבון עבור {{email}}, קישור לאיפוס בדרך אליו. בדקו את תיבת הדואר.",
+        "backToLogin": "חזרה להתחברות",
+        "requestFailed": "משהו השתבש. נסו שוב.",
+        "resetTitle": "בחירת סיסמה חדשה",
+        "newPassword": "סיסמה חדשה",
+        "confirmNewPassword": "אימות הסיסמה החדשה",
+        "resetPasswordButton": "איפוס סיסמה",
+        "resetInvalidLink": "קישור האיפוס אינו תקין או שאינו שלם.",
+        "requestNewLink": "בקשת קישור חדש",
+        "passwordTooShort": "הסיסמה חייבת להכיל לפחות {{count}} תווים.",
+        "resetFailed": "לא ניתן לאפס את הסיסמה. ייתכן שתוקף הקישור פג.",
+        "acceptTerms": "קראתי ואני מסכים/ה ל<termsLink>תנאי השימוש</termsLink> ול<privacyLink>מדיניות הפרטיות</privacyLink>.",
+        "mustAcceptTerms": "כדי להמשיך יש לאשר את תנאי השימוש ומדיניות הפרטיות.",
+        "networkError": "לא ניתן להתחבר לשרת. בדקו את החיבור ונסו שוב.",
+        "oauthErrors": {
+            "no_linked_account": "אין חשבון LexFlow שמקושר להתחברות הזו. התחברו עם דוא״ל וסיסמה, ואז קשרו את Microsoft או Google בהגדרות ← חשבונות מקושרים.",
+            "email_not_verified": "כתובת הדוא״ל לא אומתה אצל ספק ההתחברות. אמתו אותה אצל הספק, או התחברו עם סיסמה.",
+            "invalid_state": "בקשת ההתחברות פגה או נפתחה בחלון אחר. נסו שוב.",
+            "oauth_failed": "ההתחברות דרך הספק נכשלה. נסו שוב.",
+            "account_disabled": "החשבון הושבת. פנו למנהל המשרד.",
+            "mfa_expired": "תוקף שלב האימות פג. התחברו מחדש."
+        },
+        "mfa": {
+            "title": "אימות דו-שלבי",
+            "ssoTitle": "השלמת ההתחברות",
+            "totpHint": "הזינו את הקוד בן 6 הספרות מאפליקציית האימות.",
+            "recoveryHint": "הזינו אחד מקודי השחזור שלכם (בתבנית xxxx-xxxx). כל קוד תקף לשימוש אחד בלבד.",
+            "codeLabel": "קוד אימות",
+            "recoveryLabel": "קוד שחזור",
+            "verify": "אימות",
+            "backToSignIn": "חזרה להתחברות",
+            "useRecoveryCode": "שימוש בקוד שחזור",
+            "useAuthenticator": "שימוש באפליקציית האימות",
+            "invalidCode": "הקוד שגוי. נסו שוב."
+        },
+        "sso": {
+            "or": "או",
+            "continueWith": {
+                "microsoft": "המשך עם Microsoft",
+                "google": "המשך עם Google"
+            }
+        }
     },
     "search": {
         "title": "חיפוש סמנטי",
@@ -256,7 +326,11 @@
     "notifications": {
         "title": "התראות",
         "noNotifications": "אין התראות עדיין",
-        "markAllRead": "סמן הכל כנקרא"
+        "markAllRead": "סמן הכל כנקרא",
+        "bellLabelUnread_one": "התראות, התראה אחת שלא נקראה",
+        "bellLabelUnread_two": "התראות, {{count}} שלא נקראו",
+        "bellLabelUnread_other": "התראות, {{count}} שלא נקראו",
+        "unread": "לא נקרא"
     },
     "email": {
         "title": "קבלת דואר",
@@ -306,7 +380,20 @@
             "documentType": "סוג מסמך",
             "aiTag": "תגית AI",
             "general": "כללי"
-        }
+        },
+        "syncSuccess_one": "מסמך אחד סונכרן לאוספים",
+        "syncSuccess_two": "שני מסמכים סונכרנו לאוספים",
+        "syncSuccess_other": "{{count}} מסמכים סונכרנו לאוספים",
+        "deleteWarning_one": "פעולה זו תסיר את התגית ממסמך אחד. לא ניתן לבטל פעולה זו.",
+        "deleteWarning_two": "פעולה זו תסיר את התגית משני מסמכים. לא ניתן לבטל פעולה זו.",
+        "deleteWarning_other": "פעולה זו תסיר את התגית מ-{{count}} מסמכים. לא ניתן לבטל פעולה זו.",
+        "idLabel": "מזהה: {{id}}",
+        "rowActions": "פעולות עבור {{name}}",
+        "loadingCollection": "טוען את האוסף...",
+        "notFound": "האוסף לא נמצא",
+        "backToCollections": "חזרה לאוספים החכמים",
+        "viewDescription": "מוצגים כל המסמכים שה-AI סיווג אוטומטית תחת אוסף זה.",
+        "viewSource": "צפייה במקור"
     },
     "casesPage": {
         "title": "תיקים",
@@ -316,7 +403,6 @@
         "open": "פתוח",
         "pending": "ממתין",
         "closed": "סגור",
-        "moreFilters": "מסננים נוספים",
         "newCase": "תיק חדש",
         "caseTitle": "כותרת תיק",
         "status": "סטטוס",
@@ -325,13 +411,10 @@
         "docs": "מסמכים",
         "notes": "הערות",
         "viewDetails": "צפה בפרטים",
-        "editCase": "ערוך תיק",
         "deleteCase": "מחק",
         "deleteConfirm": "למחוק את התיק הזה?",
-        "editComingSoon": "עריכה בקרוב",
         "deleteComingSoon": "מחיקה בקרוב",
         "noCases": "אין תיקים התואמים את המסננים",
-        "loading": "טוען תיקים...",
         "createFirstCase": "צור תיק ראשון",
         "tryAgain": "נסה שוב",
         "noCasesYet": "אין תיקים עדיין",
@@ -350,7 +433,6 @@
         "assigning": "מקצה...",
         "briefDescPlaceholder": "תיאור קצר של התיק והצדדים המעורבים...",
         "caseTitlePlaceholder": "לדוגמה, סכסוך חוזים — חברת אקמי",
-        "notAvailable": "לא זמין",
         "loadFailed": "טעינת התיקים נכשלה. נסה שוב.",
         "loadingMore": "טוען עוד תיקים...",
         "endOfRecords": "סוף הרשומות",
@@ -363,7 +445,12 @@
         "assignLawyerFailed": "שיוך עורך הדין נכשל",
         "lawyerAssigned": "עורך הדין שויך בהצלחה",
         "clientFallback": "לקוח #{{id}}",
-        "entityAddress": "כתובת הישות"
+        "entityAddress": "כתובת הישות",
+        "assign": "שיוך",
+        "selectLawyer": "בחירת עורך דין",
+        "titleFromEntity": "כותרת תיק — {{name}}",
+        "entityAddressLine": "כתובת הישות: {{address}}",
+        "rowActions": "פעולות עבור {{title}}"
     },
     "caseDetail": {
         "loading": "טוען פרטי תיק...",
@@ -387,7 +474,23 @@
         "noteContentPlaceholder": "הזן תוכן הערה...",
         "addNote": "הוסף הערה",
         "created": "נוצר",
-        "assignedTo": "מוקצה ל"
+        "assignedTo": "מוקצה ל",
+        "loadFailed": "טעינת התיק נכשלה",
+        "notAvailable": "לא זמין",
+        "deadlineCreated": "המועד נוצר",
+        "deadlineUpdated": "המועד עודכן",
+        "deadlineSaveFailed": "שמירת המועד נכשלה",
+        "deadlineReopened": "המועד נפתח מחדש",
+        "deadlineCompleted": "המועד סומן כהושלם",
+        "deadlineUpdateFailed": "עדכון המועד נכשל",
+        "deadlineDeleted": "המועד נמחק",
+        "deleteFailed": "המחיקה נכשלה",
+        "noteAdded": "ההערה נוספה",
+        "noteAddFailed": "הוספת ההערה נכשלה",
+        "noteTimestamp": "{{date}} בשעה {{time}}",
+        "markComplete": "סימון כהושלם",
+        "deleteDeadline": "מחיקת מועד",
+        "israelTime": "שעון ישראל"
     },
     "Users": {
         "title": "משתמשים ותפקידים",
@@ -411,19 +514,20 @@
     },
     "roles": {
         "admin": "מנהל",
-        "orgAdmin": "מנהל ארגון",
+        "orgAdmin": "מנהל משרד",
         "lawyer": "עורך דין",
         "assistant": "עוזר",
         "viewer": "צופה",
         "superadmin": "מנהל על",
         "user": "משתמש",
         "ADMIN": "מנהל",
-        "ORG_ADMIN": "מנהל ארגון",
+        "ORG_ADMIN": "מנהל משרד",
         "LAWYER": "עורך דין",
         "ASSISTANT": "עוזר",
         "VIEWER": "צופה",
         "SUPERADMIN": "מנהל על",
-        "USER": "משתמש"
+        "USER": "משתמש",
+        "org_admin": "מנהל משרד"
     },
     "adminOrgs": {
         "title": "ארגונים",
@@ -472,7 +576,6 @@
         "privacyNotice": "מזהי משתמשים מוחלפים בגיבוב (hash) באורך 12 תווים (SHA-256). מידע אישי אינו נחשף בתצוגה זו.",
         "loading": "טוען יומני ביקורת…",
         "loadingMore": "טוען עוד…",
-        "endOfRecords": "סוף רשומות",
         "searchPlaceholder": "חיפוש אירוע, משאב, נתיב או IP..."
     },
     "settingsPage": {
@@ -508,7 +611,13 @@
         "enableIngestion": "אפשר קליטה",
         "removeEmail": "הסר",
         "sourceMailbox": "מקור",
-        "generatedAddress": "כתובת קליטה שנוצרה"
+        "generatedAddress": "כתובת קליטה שנוצרה",
+        "deleteEmailConfirm": "להסיר את כתובת קליטת הדוא״ל הזו?",
+        "changePassword": "שינוי סיסמה",
+        "currentPassword": "סיסמה נוכחית",
+        "updatePassword": "עדכון סיסמה",
+        "passwordChanged": "הסיסמה שונתה.",
+        "passwordChangeFailed": "לא ניתן לשנות את הסיסמה. בדקו את הסיסמה הנוכחית ונסו שוב."
     },
     "documentList": {
         "dropArea": "גרור ושחרר קבצים לכאן, או לחץ לבחירה",
@@ -539,7 +648,7 @@
         "embeddingPartial": "חיפוש AI מוגבל",
         "semanticSearchUnavailable": "חיפוש AI אינו זמין כרגע",
         "newDocsReceived": "מסמכים חדשים התקבלו דרך צריכת הדוא״ל",
-        "dropAreaHint": "PDF, DOCX, JPG (מקס 20MB)",
+        "dropAreaHint": "PDF, DOCX, TXT, JPG, PNG, TIFF — עד 20MB לקובץ. אפשר לבחור או לגרור כמה קבצים יחד.",
         "loading": "טוען מסמכים...",
         "noDocuments": "לא נמצאו מסמכים",
         "uploadFirst": "העלה את המסמך הראשון שלך כדי להתחיל",
@@ -567,7 +676,16 @@
         "dateRange": "טווח תאריכים",
         "allStatus": "כל הסטטוסים",
         "from": "מתאריך",
-        "to": "עד תאריך"
+        "to": "עד תאריך",
+        "processing": "בעיבוד",
+        "completed": "הושלם",
+        "failed": "נכשל",
+        "textOnly": "טקסט בלבד",
+        "partial": "נותח חלקית",
+        "partialHint": "חלקים מהמסמך לא נותחו. אפשר לנסות לנתח אותו שוב.",
+        "caseNumber": "תיק מס׳ {{id}}",
+        "removeFilter": "הסרת מסנן",
+        "actionsFor": "פעולות עבור {{filename}}"
     },
     "adminDashboard": {
         "title": "סקירת מערכת",
@@ -576,14 +694,14 @@
         "refresh": "עדכן",
         "lastUpdated": "עדכון אחרון:",
         "loading": "טוען מדדים של מערכת…",
-        "loadError": "הפעלה נכשלה בהטעינת מדדים של מערכת.",
+        "loadError": "טעינת מדדי המערכת נכשלה.",
         "retry": "נסה שוב",
         "totalTenants": "סה״כ דיירים",
         "active": "פעיל",
         "inactive": "לא פעיל",
         "today": "היום",
         "platformUsers": "משתמשי פלטפורמה",
-        "usersPerTenant": "בממוצע {{count}} משתמשים/דיירים",
+        "usersPerTenant": "בממוצע {{count}} משתמשים לדייר",
         "documentsProcessed": "מסמכים מעובדים",
         "uploadedToday": "{{count}} הועלה היום",
         "activeCases": "תיקים פעילים",
@@ -621,14 +739,29 @@
             "ai_chat": "צ'אט AI",
             "document_upload": "העלת מסמכים",
             "risk_analysis": "ניתוח סיכונים",
-            "deadline_tracker": "יעדים",
+            "deadline_tracker": "מועדים",
             "case_management": "תיקים",
             "email_ingest": "קליטת מיילים",
             "search": "חיפוש"
         },
         "newTenantsThisMonth": "דיירים חדשים החודש",
         "tenantsActivePlatform": "{{count}} דיירים פעילים כרגע בפלטפורמה",
-        "noFeatureUsageData": "אין נתוני שימוש בתכונות עדיין"
+        "noFeatureUsageData": "אין נתוני שימוש בתכונות עדיין",
+        "lastUpdatedAt": "עדכון אחרון: {{time}}",
+        "activeInactive": "{{active}} פעילים · {{inactive}} לא פעילים",
+        "deltaToday": "{{value}} היום",
+        "errors_one": "שגיאה אחת",
+        "errors_two": "שתי שגיאות",
+        "errors_other": "{{count}} שגיאות",
+        "uploadedToday_one": "מסמך אחד הועלה היום",
+        "uploadedToday_two": "שני מסמכים הועלו היום",
+        "uploadedToday_other": "{{count}} מסמכים הועלו היום",
+        "openedToday_one": "תיק אחד נפתח היום",
+        "openedToday_two": "שני תיקים נפתחו היום",
+        "openedToday_other": "{{count}} תיקים נפתחו היום",
+        "tenantsActivePlatform_one": "דייר אחד פעיל כרגע בפלטפורמה",
+        "tenantsActivePlatform_two": "שני דיירים פעילים כרגע בפלטפורמה",
+        "tenantsActivePlatform_other": "{{count}} דיירים פעילים כרגע בפלטפורמה"
     },
     "adminOrganizations": {
         "title": "ניהול דיירים (Tenants)",
@@ -671,7 +804,8 @@
         "monthlyDrafts": "טיוטות חודשיות",
         "monthlyDraftsHelper": "0 מבטל את המגבלה",
         "monthlyTokens": "אסימונים חודשיים",
-        "monthlyTokensHelper": "השאר ריק ללא הגבלה"
+        "monthlyTokensHelper": "השאר ריק ללא הגבלה",
+        "orgMeta": "מזהה {{id}} · {{slug}} · {{status}}"
     },
     "adminHeader": {
         "systemAdmin": "מסוף ניהול מערכת"
@@ -692,7 +826,10 @@
         "loading": "טוען יומני ביקורת…",
         "loadingMore": "טוען עוד…",
         "endOfRecords": "סוף רשומות",
-        "searchPlaceholder": "חיפוש אירוע, משאב, נתיב או IP..."
+        "searchPlaceholder": "חיפוש אירוע, משאב, נתיב או IP...",
+        "totalRecords_one": "· רשומה אחת בסך הכול",
+        "totalRecords_two": "· סה״כ שתי רשומות",
+        "totalRecords_other": "· סה״כ {{count}} רשומות"
     },
     "adminAIUsage": {
         "title": "שימוש ב-AI",
@@ -718,7 +855,7 @@
         "pricingConfigured": "מבוסס על תמחור המודל המוגדר",
         "pricingNotConfigured": "תמחור לא מוגדר",
         "breakdown": "פירוט",
-        "breakdownDesc": "מקוביץ לפי משימה, ספק, מודל וסטטוס.",
+        "breakdownDesc": "מקובץ לפי משימה, ספק, מודל וסטטוס.",
         "thTask": "משימה",
         "thProvider": "ספק",
         "thModel": "מודל",
@@ -731,7 +868,14 @@
         "thLastSeen": "נראה לאחרונה",
         "loading": "טוען נתוני שימוש ב-AI…",
         "noEvents": "לא נמצאו אירועי שימוש ב-AI עבור הסינונים שנבחרו.",
-        "loadError": "טעינת נתוני טלמטריית AI נכשלה."
+        "loadError": "טעינת נתוני טלמטריית AI נכשלה.",
+        "timeRange": "טווח זמן",
+        "lastDays_one": "היום האחרון",
+        "lastDays_two": "היומיים האחרונים",
+        "lastDays_other": "{{count}} הימים האחרונים",
+        "successfulCalls_one": "קריאה מוצלחת אחת",
+        "successfulCalls_two": "שתי קריאות מוצלחות",
+        "successfulCalls_other": "{{count}} קריאות מוצלחות"
     },
     "orgAIUsage": {
         "title": "שימוש AI בארגון",
@@ -787,7 +931,10 @@
             "success": "הצלחה",
             "error": "שגיאה",
             "timeout": "פסק זמן"
-        }
+        },
+        "statusSuccess": "הצלחה",
+        "statusError": "שגיאה",
+        "statusTimeout": "חריגת זמן"
     },
     "adminUsers": {
         "title": "ניתוח נתוני משתמשים",
@@ -813,29 +960,9 @@
         "status": "סטטוס"
     },
     "documentsPage": {
-        "title": "כל המסמכים",
-        "loading": "טוען מסמכים...",
         "error": "שגיאה",
-        "fetchFailed": "הצלחה בהבאת מסמכים",
-        "noDocuments": "לא נמצאו מסמכים. העלה מסמכים מדפי תיקים.",
-        "caseLabel": "תיק #",
-        "unclassified": "לא מסווג",
-        "pages": "עמודים",
-        "language": "שפה",
-        "fullText": "הטקסט המלא",
         "metadata": "מטא-דאטה",
-        "viewText": "📄 טקסט",
-        "viewMeta": "🔍 מטא",
-        "loading_short": "⏳",
         "modalTitle": "הטקסט המלא",
-        "metadataTitle": "מטא-דאטה שחולצה",
-        "dates": "📅 תאריכים",
-        "entities": "👥 ישויות",
-        "amounts": "💰 סכומים",
-        "caseNumbers": "📋 מספרי תיקים",
-        "none": "כלום",
-        "noContent": "טרם חולץ תוכן.",
-        "extractText": "עבור לדף התיק ולחץ על \"View Content\" כדי לחלץ טקסט.",
         "classificationFilter": "סיווג",
         "classificationPlaceholder": "למשל, חוזה, חשבונית...",
         "searchDocuments": "חיפוש מסמכים לפי שם או תוכן...",
@@ -848,10 +975,6 @@
         "noDocumentsUploaded": "טרם הועלו מסמכים."
     },
     "dashboardPage": {
-        "title": "לוח בקרה",
-        "subtitle": "ברוכים הבאים ללוח הבקרה של LegalOS שלך.",
-        "loading": "טוען לוח בקרה...",
-        "totalCases": "סה״כ התיקים",
         "activeCases": "תיקים פעילים",
         "activeCasesDesc": "תיקים שכרגע פתוחים",
         "documents": "מסמכים",
@@ -863,12 +986,9 @@
         "dueIn7Days": "יעד בעוד 7 ימים",
         "unassigned": "לא משוייכים",
         "compliance": "נענו",
-        "recentCases": "תיקים אחרונים",
         "viewAll": "צפה בהכל →",
         "recentDocuments": "מסמכים אחרונים",
         "status": "סטטוס",
-        "noCases": "אין תיקים עדיין. צור את התיק הראשון שלך!",
-        "noDocuments": "אין מסמכים עדיין. העלה מסמכים מדפי תיקים!",
         "teamPerformance": "ביצועי הצוות",
         "members": "חברים",
         "name": "שם",
@@ -927,29 +1047,18 @@
         "completedDesc": "כבר קושר ותויק",
         "reviewStepInbox": "בחר הודעה",
         "reviewStepAi": "בדוק את ממצאי הבינה המלאכותית",
-        "reviewStepRoute": "נתב לתיק"
+        "reviewStepRoute": "נתב לתיק",
+        "loadFailed": "טעינת פריטי הקליטה נכשלה",
+        "linkedToCase": "קושר לתיק: {{title}}",
+        "approveFailed": "אישור הפריט נכשל",
+        "urgentCount_one": "פריט דחוף אחד",
+        "urgentCount_two": "שני פריטים דחופים",
+        "urgentCount_other": "{{count}} דחופים",
+        "showFilters": "הצגת מסננים"
     },
     "emailClient": {
-        "loading": "טוען דוא״ל...",
-        "syncInboxes": "סנכרן תיבות דואר",
-        "intake": "קליטה",
-        "processed": "עובד",
-        "trash": "פח",
-        "gmailConnected": "Gmail מחובר",
-        "loginGoogle": "התחבר ל-Google כדי להסתנכרן",
-        "searchPlaceholder": "חיפוש דוא״ל...",
-        "noEmails": "אין דוא״ל עדיין.",
-        "clickSync": "לחץ על \"סנכרן תיבות דואר\" כדי להביא דוא״ל.",
-        "attachToCase": "צרף לתיק",
-        "createClient": "צור לקוח",
-        "attachments": "קבצים מצורפים",
-        "preview": "תצוגה מקדימה",
-        "noEmailsLoaded": "לא נטענו דוא״ל",
-        "syncInstruction": "לחץ על \"סנכרן תיבות דואר\" כדי להביא דוא״ל מהחשבונות המוגדרים שלך.",
-        "syncSuccess": "הדוא״ל סנכרן בהצלחה!",
         "loginRequired": "אנא התחבר ל-Google כדי להסתנכרן עם דוא״ל",
-        "gmailExpired": "גישת Gmail פקעה. אנא התחבר שוב.",
-        "syncFailed": "סנכרון נכשל"
+        "gmailExpired": "גישת Gmail פקעה. אנא התחבר שוב."
     },
     "languageSwitcher": {
         "switchToEnglish": "Switch to English",
@@ -971,7 +1080,8 @@
         "caseNumber": "תיק #",
         "unclassified": "לא מסווג",
         "noMatches": "לא נמצאו תוצאות",
-        "noMatchesDesc": "לא הצלחנו למצוא לקוחות, תיקים או מסמכים התואמים ל-\"{{query}}\"."
+        "noMatchesDesc": "לא הצלחנו למצוא לקוחות, תיקים או מסמכים התואמים ל-\"{{query}}\".",
+        "openOriginal": "פתיחת הקובץ המקורי: {{filename}}"
     },
     "forms": {
         "emailAddress": "כתובת דוא״ל",
@@ -991,17 +1101,6 @@
         "type": "סוג",
         "assignee": "מוקצה ל",
         "description": "תיאור"
-    },
-    "admin": {
-        "userAnalytics": "ניתוח משתמשים",
-        "aggregatedUserStatistics": "סטטיסטיקות משתמשים מצטברות בפלטפורמה",
-        "roleDistribution": "התפלגות תפקידים",
-        "totalUsers": "סה״כ משתמשים",
-        "activeToday": "פעילים היום",
-        "newToday": "חדשים היום",
-        "avgUsersPerTenant": "ממוצע משתמשים לארגון",
-        "systemAdminMode": "⚙ מצב מנהל מערכת",
-        "systemAdmin": "מנהל מערכת"
     },
     "status": {
         "active": "פעיל",
@@ -1029,17 +1128,15 @@
         "analysisModeChunkedBanner": "התובנות אוחדו ממספר חלקים במסמך ארוך זה. ייתכן שפרטים מסוימים מופיעים רק בטקסט המלא.",
         "notFound": "המסמך לא נמצא",
         "readingTitle": "קורא את המסמך",
-        "readingDescription": "LegalOS AI מחלץ טקסט מהמסמך שלך. ניתן יהיה לצפות בטקסט בעוד כמה רגעים.",
+        "readingDescription": "LexFlow AI מחלץ טקסט מהמסמך שלך. ניתן יהיה לצפות בטקסט בעוד כמה רגעים.",
         "runningOcr": "מריץ OCR...",
         "processingFailed": "העיבוד נכשל",
-        "processingFailedDescription": "LegalOS AI נתקל בשגיאה בעת קריאה וניתוח של המסמך.",
+        "processingFailedDescription": "LexFlow AI נתקל בשגיאה בעת קריאה וניתוח של המסמך.",
         "backToDocuments": "חזרה למסמכים",
         "deleteFile": "מחק קובץ",
         "deleteDocument": "מחיקת מסמך",
         "retry": "נסה שוב",
         "unknown": "לא ידוע",
-        "pageCount": "{{count}} עמוד",
-        "pageCount_plural": "{{count}} עמודים",
         "aiAnalysisInProgress": "ניתוח AI בתהליך",
         "openOcrTab": "פתח את לשונית OCR כדי לטעון את הטקסט שחולץ.",
         "askTitle": "שאל על {{filename}}",
@@ -1047,7 +1144,6 @@
         "generatingInsightsDescription": "אנחנו מנתחים את הטקסט כדי לחלץ צדדים, תאריכים וסיכום מקצועי. התוכן יתעדכן אוטומטית.",
         "aiSummary": "סיכום AI",
         "importantDates": "תאריכים חשובים",
-        "unknownDate": "תאריך לא ידוע",
         "tags": "תגיות",
         "partiesInvolved": "צדדים מעורבים",
         "entityId": "מזהה",
@@ -1069,12 +1165,20 @@
             "aiSearchLimited": "חיפוש AI מוגבל",
             "processingError": "שגיאת עיבוד"
         },
-        "deleteConfirmation": "האם אתה בטוח שברצונך למחוק"
+        "deleteConfirmation": "האם אתה בטוח שברצונך למחוק",
+        "downloadFailed": "לא ניתן לפתוח את הקובץ. נסו שוב.",
+        "failureReason": "סיבה: {{reason}}",
+        "noContentAvailable": "אין תוכן זמין",
+        "previewUnavailable": "תצוגת הקובץ המקורי אינה זמינה. מוצג הטקסט שחולץ במקום.",
+        "pageCount_one": "עמוד אחד",
+        "pageCount_two": "שני עמודים",
+        "pageCount_other": "{{count}} עמודים"
     },
     "confirm": {
         "title": "האם אתה בטוח?",
         "confirmBtn": "אישור",
-        "deleteBtn": "מחק"
+        "deleteBtn": "מחק",
+        "deleteDeadline": "האם למחוק את המועד הזה?"
     },
     "modals": {
         "confirm": "אישור",
@@ -1083,5 +1187,715 @@
         "deleteFailed": "הבחירה נכשלה",
         "saveChanges": "שמור שינויים",
         "discardChanges": "בטל שינויים"
+    },
+    "invite": {
+        "noToken": "קישור ההזמנה אינו תקין — לא נמצא אסימון בכתובת.",
+        "invalidLinkTitle": "קישור לא תקין",
+        "returnToLogin": "חזרה להתחברות",
+        "title": "הצטרפות לצוות",
+        "description": "הוזמנתם להצטרף לסביבת העבודה. הגדירו סיסמה כדי לקבל גישה.",
+        "submit": "קבלת ההזמנה ויצירת חשבון",
+        "failed": "קבלת ההזמנה נכשלה. ייתכן שהקישור פג תוקף או שאינו תקין."
+    },
+    "errors": {
+        "boundaryTitle": "משהו השתבש",
+        "boundaryBody": "אירעה שגיאה בלתי צפויה. טעינה מחדש של הדף בדרך כלל פותרת את הבעיה. אם הבעיה חוזרת, פנו לתמיכה וצרפו את מספר האסמכתא שלהלן.",
+        "reload": "טעינה מחדש",
+        "goHome": "מעבר ללוח הבקרה",
+        "reference": "אסמכתא: {{id}}"
+    },
+    "notFound": {
+        "title": "הדף לא נמצא",
+        "body": "הדף שחיפשת אינו קיים או שהועבר."
+    },
+    "deadlines": {
+        "suggestedBadge": "הוצע על ידי AI — נדרש אישור",
+        "suggestedBanner_one": "מועד אחד הוצע על ידי AI וממתין לאישורך.",
+        "suggestedBanner_two": "{{count}} מועדים הוצעו על ידי AI וממתינים לאישורך.",
+        "suggestedBanner_other": "{{count}} מועדים הוצעו על ידי AI וממתינים לאישורך.",
+        "confirm": "אישור",
+        "dismiss": "דחייה",
+        "confirmed": "המועד אושר",
+        "dismissed": "ההצעה נדחתה",
+        "overdue": "באיחור",
+        "confidence": "ודאות {{percent}}%",
+        "deadline": "מועד",
+        "daysOverdue_one": "באיחור של יום אחד",
+        "daysOverdue_two": "באיחור של יומיים",
+        "daysOverdue_other": "באיחור של {{count}} ימים",
+        "daysLeft_one": "בעוד יום אחד",
+        "daysLeft_two": "בעוד יומיים",
+        "daysLeft_other": "בעוד {{count}} ימים",
+        "types": {
+            "hearing": "דיון",
+            "filing": "הגשה",
+            "response": "תגובה",
+            "appeal": "ערעור",
+            "statute_of_limitations": "התיישנות",
+            "other": "אחר"
+        },
+        "reviewCount_one": "מועד אחד שהוצע על ידי AI ממתין לבדיקה",
+        "reviewCount_two": "שני מועדים שהוצעו על ידי AI ממתינים לבדיקה",
+        "reviewCount_other": "{{count}} מועדים שהוצעו על ידי AI ממתינים לבדיקה",
+        "reviewMore_one": "ועוד אחד — פתחו את התיק לבדיקה",
+        "reviewMore_two": "ועוד שניים — פתחו את התיקים לבדיקה",
+        "reviewMore_other": "ועוד {{count}} — פתחו את התיקים לבדיקה"
+    },
+    "upload": {
+        "listLabel": "העלאות",
+        "progressLabel": "מעלה את {{name}}",
+        "dismiss": "הסרת {{name}}",
+        "successCount_one": "קובץ אחד הועלה",
+        "successCount_two": "שני קבצים הועלו",
+        "successCount_other": "{{count}} קבצים הועלו",
+        "failedCount_one": "לא ניתן היה להעלות קובץ אחד",
+        "failedCount_two": "לא ניתן היה להעלות שני קבצים",
+        "failedCount_other": "לא ניתן היה להעלות {{count}} קבצים",
+        "errors": {
+            "type": "סוג הקובץ אינו נתמך. סוגים מותרים: {{types}}",
+            "size": "הקובץ גדול מ-{{maxMb}} MB",
+            "empty": "הקובץ ריק"
+        }
+    },
+    "askAI": {
+        "title": "שאלו את ה-AI על התיק",
+        "placeholder": "שאלו שאלה משפטית על התיק…",
+        "thinking": "מנתח…",
+        "clear": "ניקוי השיחה",
+        "send": "שליחת השאלה",
+        "timeout": "חלף הזמן לתשובת ה-AI. נסו שאלה קצרה יותר או נסו שוב בעוד רגע.",
+        "error": "אירעה שגיאה בלתי צפויה. נסו שוב.",
+        "you": "אתם",
+        "assistant": "עוזר AI",
+        "citationDoc": "מסמך {{id}}",
+        "citationPage": "עמ׳ {{page}}",
+        "stop": "עצירה",
+        "stopped": "נעצר — ייתכן שהתשובה חלקית.",
+        "aiGeneratedNotice": "נוצר על ידי AI — יש לבדוק לפני הסתמכות.",
+        "quoteVerified": "הציטוט אומת במסמך",
+        "quoteUnverified": "הציטוט לא נמצא במסמך — יש לבדוק",
+        "openAtPage": "פתיחת המסמך בעמוד זה",
+        "legalReferences": "הפניות משפטיות",
+        "kindStatute": "חקיקה",
+        "kindCase": "פסיקה",
+        "unverifiedReference": "לא אומת — יש לבדוק",
+        "rateLimited": "נשלחו יותר מדי שאלות. נסו שוב בעוד {{seconds}} שניות.",
+        "rateLimitedGeneric": "נשלחו יותר מדי שאלות. המתינו רגע ונסו שוב."
+    },
+    "intake": {
+        "loadFailed": "טעינת פרטי הפריט נכשלה",
+        "selectCaseFirst": "יש לבחור תיק תחילה",
+        "confirmed": "הפריט אושר ושויך לתיק",
+        "confirmFailed": "אישור הפריט נכשל",
+        "dismissed": "הפריט נדחה",
+        "dismissFailed": "דחיית הפריט נכשלה",
+        "deadlineCount_one": "מועד אחד",
+        "deadlineCount_two": "שני מועדים",
+        "deadlineCount_other": "{{count}} מועדים",
+        "tabs": {
+            "ai": "ניתוח AI",
+            "email": "הדוא״ל המקורי"
+        },
+        "originalEmailContent": "תוכן הדוא״ל המקורי",
+        "documentData": "נתוני המסמך",
+        "documentDataHint": "אזור הבדיקה העיקרי: שדות שחולצו, תאריכים, צדדים, סכומים ומועדים.",
+        "entityCount_one": "ישות אחת",
+        "entityCount_two": "שתי ישויות",
+        "entityCount_other": "{{count}} ישויות",
+        "dateCount_one": "תאריך אחד",
+        "dateCount_two": "שני תאריכים",
+        "dateCount_other": "{{count}} תאריכים",
+        "overview": "סקירה",
+        "overviewHint": "סיווג ומזהי מסמך",
+        "pendingAnalysis": "ממתין לניתוח",
+        "deadlines": "מועדים",
+        "deadlinesHint": "מועדי פעולה שזוהו",
+        "deadlinesOverdueHint": "כולל מועדים שחלפו",
+        "confirmDeadlinesHint": "אישור המועדים שזוהו בעת ניתוב המסמך.",
+        "parties": "צדדים וישויות",
+        "partiesHint": "אנשים, חברות ומשרדים שזוהו במסמך",
+        "showFewerParties": "הצגת פחות צדדים",
+        "showMoreParties_one": "הצגת צד נוסף",
+        "showMoreParties_two": "הצגת שני צדדים נוספים",
+        "showMoreParties_other": "הצגת {{count}} צדדים נוספים",
+        "extractedDates": "תאריכים שחולצו",
+        "extractedDatesHint": "כל התאריכים שנמצאו בניתוח",
+        "showFewerDates": "הצגת פחות תאריכים",
+        "showMoreDates_one": "הצגת תאריך נוסף",
+        "showMoreDates_two": "הצגת שני תאריכים נוספים",
+        "showMoreDates_other": "הצגת {{count}} תאריכים נוספים",
+        "financialTerms": "תנאים כספיים",
+        "financialTermsHint": "סכומים, משלמים ומקבלים שזוהו",
+        "from": "מאת: {{name}}",
+        "to": "אל: {{name}}",
+        "summaryUnavailable": "סיכום AI עדיין אינו זמין",
+        "suggestedCase": "תיק מוצע",
+        "matchConfidence": "התאמה {{level}}",
+        "confidence": {
+            "high": "גבוהה",
+            "medium": "בינונית",
+            "low": "נמוכה"
+        },
+        "useSuggestion": "שימוש בהצעה",
+        "noSuggestedCase": "לא נמצא תיק תואם באופן אוטומטי",
+        "routing": "ניתוב",
+        "linkToCase": "שיוך לתיק",
+        "selectCase": "— בחירת תיק —",
+        "linkedToCase": "שויך לתיק מס׳ {{id}}",
+        "processed": "הפריט טופל",
+        "delete": "מחיקת הפריט",
+        "saveDraft": "שמירת טיוטה",
+        "saveDraftSoon": "בקרוב",
+        "confirmAndRoute": "אישור וניתוב",
+        "priority": {
+            "urgent": "דחוף",
+            "high": "גבוהה",
+            "medium": "בינונית",
+            "low": "נמוכה"
+        },
+        "requiresAction": "דורש פעולה",
+        "overdueDays_one": "באיחור של יום אחד",
+        "overdueDays_two": "באיחור של יומיים",
+        "overdueDays_other": "באיחור של {{count}} ימים",
+        "dueInDays_one": "בעוד יום אחד",
+        "dueInDays_two": "בעוד יומיים",
+        "dueInDays_other": "בעוד {{count}} ימים",
+        "noDeadline": "אין מועד",
+        "approve": "אישור",
+        "quickApprove": "אישור הניתוב המוצע עבור {{subject}}",
+        "prepareResponse": "הכנת תגובה",
+        "prepareNeedsCase": "יש לבחור תיק תחילה",
+        "responseType": "מה מגישים?",
+        "responseInstructions": "הנחיות לטיוטה (לא חובה)",
+        "responseInstructionsPlaceholder": "לדוגמה: מסכימים לגישור בכפוף למגשר מוסכם",
+        "startDrafting": "התחלת ניסוח",
+        "responseStarted": "הניסוח התחיל",
+        "responseFailed": "לא ניתן להתחיל את התגובה",
+        "pastDate": "תאריך שחלף"
+    },
+    "workflows": {
+        "sectionTitle": "תהליכי תגובה",
+        "newWorkflow": "תהליך חדש",
+        "starting": "מתחיל…",
+        "start": "התחלת התהליך",
+        "cancel": "ביטול התהליך",
+        "cancelConfirm": "לבטל את התהליך?",
+        "needsDocument": "יש להעלות ולעבד מסמך תחילה",
+        "startHint": "התחלת תהליך חדש של תגובה לבית משפט",
+        "createFailed": "יצירת התהליך נכשלה",
+        "empty": "אין עדיין תהליכים",
+        "emptyHint": "העלו מסמך משפטי והתחילו תהליך כדי לקבל טיוטת תגובה שנכתבה על ידי AI.",
+        "rowTitle": "תהליך מס׳ {{id}} · {{type}}",
+        "workflowNumber": "תהליך מס׳ {{id}}",
+        "headerTitle": "תהליך תגובה לבית משפט",
+        "headerSubtitle": "תהליך מס׳ {{id}} · תיק מס׳ {{caseId}}",
+        "loading": "טוען את התהליך…",
+        "notFound": "התהליך לא נמצא",
+        "backToCase": "חזרה לתיק",
+        "breadcrumb": "נתיב ניווט",
+        "error": "שגיאה בתהליך",
+        "live": "חי",
+        "polling": "מתעדכן תקופתית",
+        "retry": "ניסיון חוזר",
+        "retryStep": "ניסיון חוזר לשלב: {{step}}",
+        "attempt": "ניסיון {{count}}",
+        "pipelineProgress": "התקדמות התהליך",
+        "activity": "פעילות",
+        "activityCount": "פעילות ({{count}})",
+        "noActivity": "אין עדיין פעילות",
+        "splitTitle": "סביבת בדיקה מפוצלת",
+        "splitHint": "בדקו את מסמך המקור וערכו את טיוטת ה-AI זה לצד זה.",
+        "noSourceDocument": "אין מסמך מקור",
+        "noSourceDocumentHint": "צרפו מסמך לתהליך כדי לאפשר בדיקה.",
+        "sourceDocument": "מסמך מקור",
+        "text": "טקסט",
+        "openInNewTab": "פתיחה בכרטיסייה חדשה",
+        "types": {
+            "COURT_RESPONSE": "תגובה לבית משפט"
+        },
+        "groups": {
+            "intake": "קליטה",
+            "processing": "עיבוד",
+            "drafting": "ניסוח",
+            "review": "בדיקה",
+            "bundle": "תיק מוצגים"
+        },
+        "steps": {
+            "intake_capture": "קליטה",
+            "intake_persist_source_document": "שמירת המסמך",
+            "document_ocr": "OCR",
+            "document_ai_analysis": "ניתוח AI",
+            "draft_generate": "יצירת טיוטה",
+            "draft_normalize_to_editor_doc": "התאמת הטיוטה",
+            "review_human_edit": "בדיקה אנושית",
+            "review_approve": "אישור",
+            "bundle_collect_attachments": "איסוף נספחים",
+            "bundle_redact": "השחרה",
+            "bundle_paginate": "מספור עמודים",
+            "bundle_table_of_contents": "תוכן עניינים",
+            "bundle_validate_size": "בדיקת גודל",
+            "bundle_chunk_for_court": "חלוקה להגשה",
+            "bundle_finalize": "סיום תיק המוצגים"
+        },
+        "stepStatus": {
+            "PENDING": "ממתין",
+            "QUEUED": "בתור",
+            "RUNNING": "פועל",
+            "WAITING_FOR_HUMAN": "ממתין לבדיקה",
+            "BLOCKED": "חסום",
+            "COMPLETED": "הושלם",
+            "FAILED": "נכשל",
+            "SKIPPED": "דולג",
+            "CANCELLED": "בוטל"
+        },
+        "status": {
+            "CREATED": "נוצר",
+            "INTAKE_RECEIVED": "התקבל",
+            "INGESTING": "בקליטה",
+            "INGESTION_FAILED": "הקליטה נכשלה",
+            "AI_ANALYZING": "בניתוח AI",
+            "AI_DRAFTING": "בניסוח AI",
+            "AI_DRAFT_FAILED": "הניסוח נכשל",
+            "PENDING_HUMAN_REVIEW": "ממתין לבדיקה",
+            "IN_HUMAN_REVIEW": "בבדיקה",
+            "REVISION_REQUESTED": "התבקש תיקון",
+            "APPROVED_FOR_ASSEMBLY": "אושר",
+            "ASSEMBLING_BUNDLE": "מרכיב תיק מוצגים",
+            "ASSEMBLY_FAILED": "ההרכבה נכשלה",
+            "READY_FOR_COURT_SUBMISSION": "מוכן להגשה",
+            "SUBMITTED": "הוגש",
+            "ARCHIVED": "בארכיון",
+            "CANCELLED": "בוטל"
+        },
+        "draftStatus": {
+            "AI_GENERATED": "נוצר על ידי AI",
+            "IN_REVIEW": "בבדיקה",
+            "APPROVED": "אושר",
+            "REVISION_REQUESTED": "התבקש תיקון"
+        },
+        "editor": {
+            "toolbar": "עיצוב",
+            "label": "עורך הטיוטה",
+            "bold": "מודגש",
+            "italic": "נטוי",
+            "underline": "קו תחתון",
+            "heading1": "כותרת 1",
+            "heading2": "כותרת 2",
+            "paragraph": "פסקה",
+            "bulletList": "רשימת תבליטים",
+            "orderedList": "רשימה ממוספרת",
+            "blockquote": "ציטוט",
+            "placeholder": "תוכן הטיוטה יופיע כאן…",
+            "noDraft": "אין עדיין טיוטה",
+            "noDraftHint": "התחילו את התהליך כדי ליצור טיוטת AI.",
+            "saved": "✓ נשמר",
+            "saving": "שומר…",
+            "unsaved": "שינויים שלא נשמרו",
+            "revisionLabel": "הנחיות לתיקון",
+            "revisionPlaceholder": "תארו מה צריך להשתנות בטיוטה הבאה…",
+            "requestRevision": "בקשת תיקון",
+            "approve": "✓ אישור הטיוטה",
+            "approving": "מאשר…"
+        },
+        "bundle": {
+            "title": "הרכבת תיק מוצגים",
+            "number": "תיק מוצגים מס׳ {{id}}",
+            "maxPerChunk": "עד {{size}} לחלק",
+            "start": "התחלת הרכבה",
+            "retry": "ניסיון הרכבה חוזר",
+            "stagesTitle": "שלבי ההרכבה",
+            "failed": "ההרכבה נכשלה",
+            "manifest": "מפרט",
+            "download": "הורדת תיק המוצגים הסופי",
+            "downloadFailed": "לא ניתן להוריד את תיק המוצגים. נסו שוב.",
+            "showChunks": "הצגת החלקים",
+            "chunks": "חלקים להגשה ({{count}})",
+            "pages": "עמודים {{start}}–{{end}}",
+            "status": {
+                "PENDING": "ממתין",
+                "ASSEMBLING": "בהרכבה",
+                "READY": "מוכן",
+                "FAILED": "נכשל"
+            },
+            "stages": {
+                "resolveDraft": "איתור הטיוטה המאושרת",
+                "renderPdf": "המרת הטיוטה ל-PDF",
+                "collectAttachments": "איסוף נספחים",
+                "normalizePdfs": "נרמול קובצי PDF",
+                "applyRedactions": "החלת השחרות",
+                "tableOfContents": "יצירת תוכן עניינים",
+                "mergeDocuments": "מיזוג מסמכים",
+                "pagination": "הוספת מספרי עמודים",
+                "validateSize": "בדיקת גודל",
+                "splitChunks": "חלוקה לחלקים להגשה",
+                "persistManifest": "שמירת המפרט"
+            }
+        },
+        "responseTypes": {
+            "statement_of_defense": "כתב הגנה",
+            "response_to_motion": "תגובה לבקשה",
+            "extension_request": "בקשה להארכת מועד",
+            "notice_to_court": "הודעה לבית המשפט",
+            "other": "מסמך אחר לבית המשפט"
+        },
+        "filing": {
+            "exhibitsTitle": "נספחים",
+            "exhibitsHelp": "בחרו את המסמכים לצירוף, לפי הסדר. הם ימוספרו נספח 1, 2, 3… עם תוכן עניינים ודף שער לכל נספח.",
+            "useSuggestions": "לפי ההפניות בטיוטה",
+            "draftCites": "הטיוטה מפנה ל:",
+            "exhibitN": "נספח {{n}}",
+            "labelPlaceholder": "מהו הנספח",
+            "labelFor": "תיאור נספח {{n}}",
+            "moveUp": "הזזה למעלה",
+            "moveDown": "הזזה למטה",
+            "remove": "הסרה",
+            "noExhibits": "עדיין אין נספחים.",
+            "addExhibit": "הוספת מסמך כנספח…",
+            "sourceDocument": "מסמך בית המשפט",
+            "saveExhibits": "שמירת נספחים",
+            "exhibitsSaved": "הנספחים נשמרו",
+            "reassembleHint": "לאחר השמירה יש להרכיב את החבילה מחדש.",
+            "checklistTitle": "לפני ההגשה בנט המשפט",
+            "filedTitle": "הוגש בנט המשפט",
+            "filedOn": "הוגש בתאריך {{date}}",
+            "filedReference": "אסמכתא: {{reference}}",
+            "deadlinesClosed": "נסגרו {{count}} מועדים",
+            "volumesTitle": "קבצים להעלאה",
+            "download": "הורדה",
+            "uploadHint": "העלו את הקבצים בנט המשפט לפי הסדר הזה, או תנו ל-LexFlow Connector לצרף אותם.",
+            "closeDeadlines": "הגשה זו מקיימת את:",
+            "reference": "אסמכתא בנט המשפט",
+            "referencePlaceholder": "לדוגמה 12345678",
+            "markFiled": "סימון כהוגש",
+            "filedToast": "ההגשה נרשמה והמועד נסגר",
+            "fixErrorsFirst": "יש לתקן את הסעיפים המסומנים ✕ לפני ההגשה.",
+            "loadFailed": "לא ניתן לטעון את פרטי ההגשה",
+            "saveFailed": "לא ניתן לשמור את הנספחים",
+            "downloadFailed": "לא ניתן להוריד את הקובץ",
+            "fileFailed": "לא ניתן לרשום את ההגשה",
+            "status": {
+                "ok": "תקין",
+                "warning": "אזהרה",
+                "error": "חובה לתקן",
+                "info": "לידיעה"
+            },
+            "check": {
+                "draft_approved": {
+                    "ok": "הטיוטה אושרה על ידי עורך דין",
+                    "error": "הטיוטה עדיין לא אושרה"
+                },
+                "exhibit_references": {
+                    "ok": "כל הנספחים שהטיוטה מפנה אליהם מצורפים ({{attached}})",
+                    "warning": "מצורף אך הטיוטה אינה מפנה אליו: נספח {{uncited}}",
+                    "error": "הטיוטה מפנה לנספחים שלא צורפו: {{missing}}"
+                },
+                "package_assembled": {
+                    "ok": "החבילה הורכבה",
+                    "error": "החבילה עדיין לא הורכבה {{error}}"
+                },
+                "package_outdated": {
+                    "error": "הנספחים או הטיוטה שונו אחרי ההרכבה — יש להרכיב מחדש"
+                },
+                "file_sizes": {
+                    "ok": "{{volumes}} קבצים, הגדול {{largest_mb}} MB (מגבלה {{max_mb}} MB)",
+                    "error": "קובץ חורג ממגבלת {{max_mb}} MB ({{largest_mb}} MB)"
+                },
+                "scanned_exhibits": {
+                    "warning": "נספחים סרוקים ללא טקסט בר-חיפוש: {{exhibits}}"
+                },
+                "converted_exhibits": {
+                    "warning": "נספחי Word הומרו ל-PDF — יש לבדוק את העיצוב: {{exhibits}}"
+                },
+                "signature_block": {
+                    "ok": "יש בלוק חתימה",
+                    "warning": "לא נמצא בלוק חתימה בסוף הטיוטה"
+                },
+                "case_number": {
+                    "ok": "מספר התיק {{case_number}} מופיע בטיוטה",
+                    "warning": "מספר התיק {{case_number}} אינו מופיע בטיוטה"
+                },
+                "deadline": {
+                    "ok": "מועד {{date}} — נותרו {{days}} ימים",
+                    "warning": "מועד {{date}} — נותרו רק {{days}} ימים",
+                    "error": "המועד {{date}} חלף",
+                    "info": "אין מועד פתוח המקושר להגשה זו"
+                }
+            }
+        }
+    },
+    "legal": {
+        "terms": "תנאי שימוש",
+        "privacy": "מדיניות פרטיות",
+        "accessibility": "הצהרת נגישות",
+        "footerNav": "מידע משפטי",
+        "back": "חזרה",
+        "draftNotice": "טיוטה — יוחלף בנוסח שאושר על ידי עורך דין. דף זה הוא מציין מקום ואינו מסמך משפטי מחייב.",
+        "lastUpdated": "עודכן לאחרונה: {{date}}",
+        "lastUpdatedPlaceholder": "[התאריך ייקבע על ידי היועץ המשפטי]",
+        "termsPage": {
+            "title": "תנאי שימוש",
+            "intro": "תנאי שימוש אלה חלים על השימוש ב-LexFlow (\"השירות\") על ידי משרדי עורכי דין והמשתמשים המורשים מטעמם. [מציין מקום — הנוסח הסופי יסופק על ידי היועץ המשפטי.]",
+            "sections": {
+                "acceptance": {
+                    "title": "הסכמה לתנאים",
+                    "body": "ביצירת סביבת עבודה או בשימוש בשירות אתם מאשרים שאתם מוסמכים לחייב את המשרד ושאתם מקבלים את התנאים. [מציין מקום]"
+                },
+                "service": {
+                    "title": "השירות",
+                    "body": "LexFlow מספקת למשרדי עורכי דין כלים לניהול מסמכים, ניתוח בסיוע AI, מעקב מועדים וניסוח. התכונות עשויות להשתנות מעת לעת. [מציין מקום]"
+                },
+                "accounts": {
+                    "title": "חשבונות ואבטחה",
+                    "body": "כל משתמש חייב לשמור על סודיות פרטי ההתחברות שלו. המשרד אחראי למשתמשים שהוא מזמין ולתפקידים ולהרשאות שלהם. [מציין מקום]"
+                },
+                "customerData": {
+                    "title": "נתוני הלקוח",
+                    "body": "כל הזכויות במסמכים ובנתונים שהמשרד מעלה נשארות בידי המשרד. אנו מעבדים נתונים אלה רק לצורך מתן השירות, כמתואר במדיניות הפרטיות ובהסכם עיבוד הנתונים. [מציין מקום]"
+                },
+                "aiOutput": {
+                    "title": "תוצרי AI",
+                    "body": "סיכומים, מועדים שחולצו, תשובות וטיוטות שנוצרו על ידי AI עלולים להיות שגויים או חלקיים. הם אינם ייעוץ משפטי ויש לבדוק אותם על ידי עורך דין מוסמך לפני הסתמכות עליהם. מועדים שהוצעו על ידי AI אינם פעילים עד שמשתמש מאשר אותם. [מציין מקום]"
+                },
+                "acceptableUse": {
+                    "title": "שימוש מותר",
+                    "body": "אין להשתמש בשירות באופן בלתי חוקי, לנסות לגשת לנתוני לקוחות אחרים, לשבש את השירות או להעלות קבצים זדוניים. [מציין מקום]"
+                },
+                "confidentiality": {
+                    "title": "סודיות וחיסיון מקצועי",
+                    "body": "אנו מתייחסים לתוכן הלקוח כסודי ואיננו משתמשים בו לאימון מודלי AI כלליים. [מציין מקום — הנוסח בנוגע לחיסיון ייקבע על ידי היועץ המשפטי.]"
+                },
+                "fees": {
+                    "title": "תמורה ותשלום",
+                    "body": "התמורה, תקופות החיוב והמסים מפורטים בהזמנה או בתוכנית המנוי. [מציין מקום]"
+                },
+                "liability": {
+                    "title": "אחריות והגבלת אחריות",
+                    "body": "השירות ניתן \"כמות שהוא\" ככל שהדין מתיר. הגבלות האחריות יפורטו כאן. [מציין מקום]"
+                },
+                "termination": {
+                    "title": "תקופה, סיום וייצוא נתונים",
+                    "body": "כל צד רשאי לסיים את ההתקשרות כמתואר כאן. עם הסיום המשרד יוכל לייצא את נתוניו לתקופה מוגבלת, ולאחריה הם יימחקו. [מציין מקום]"
+                },
+                "law": {
+                    "title": "דין חל וסמכות שיפוט",
+                    "body": "על תנאים אלה יחולו דיני מדינת ישראל, ולבתי המשפט המוסמכים בתל אביב-יפו תהיה סמכות שיפוט ייחודית. [מציין מקום]"
+                },
+                "contact": {
+                    "title": "יצירת קשר",
+                    "body": "שאלות בנוגע לתנאים: [כתובת דוא״ל משפטית תתווסף]."
+                }
+            }
+        },
+        "privacyPage": {
+            "title": "מדיניות פרטיות",
+            "intro": "מדיניות זו מסבירה כיצד LexFlow מעבדת מידע אישי, בהתאם לחוק הגנת הפרטיות, התשמ״א-1981 ולתקנותיו (לרבות תקנות אבטחת מידע), ול-GDPR ככל שהוא חל. [מציין מקום — הנוסח הסופי יסופק על ידי היועץ המשפטי.]",
+            "sections": {
+                "roles": {
+                    "title": "בעל מאגר ומחזיק",
+                    "body": "לגבי מסמכים ונתוני תיקים שמשרד מעלה, המשרד הוא בעל המאגר ו-LexFlow משמשת כמחזיקה ומעבדת את המידע מטעמו. לגבי נתוני חשבון, חיוב ושימוש של משתמשי לקוחותינו, LexFlow היא בעלת המאגר. [מציין מקום]"
+                },
+                "dataCategories": {
+                    "title": "סוגי המידע",
+                    "body": "• נתוני חשבון: שם, דוא״ל עבודה, תפקיד, ארגון.\n• תוכן הלקוח: מסמכים, הודעות דוא״ל, הערות תיק והמידע האישי הכלול בהם, שעשוי לכלול מידע רגיש על לקוחות וצדדים אחרים.\n• נתוני שימוש ונתונים טכניים: יומנים, כתובת IP, פרטי מכשיר ודפדפן, תיעוד ביקורת.\n• נתוני חיוב. [מציין מקום]"
+                },
+                "purposes": {
+                    "title": "מטרות העיבוד",
+                    "body": "מתן השירות ואבטחתו, עיבוד בסיוע AI לבקשת המשרד, תמיכה, חיוב, עמידה בדרישות הדין ושיפור השירות באמצעות נתונים מצרפיים או מותממים. [מציין מקום]"
+                },
+                "subProcessors": {
+                    "title": "ספקי משנה",
+                    "body": "אנו משתמשים בסוגי ספקי המשנה הבאים (רשימה מלאה עם מיקומים תפורסם):\n• אירוח ענן ומסד נתונים: [ספק, אזור]\n• אחסון קבצים: [ספק, אזור]\n• ספקי מודלי AI (ניתוח מסמכים, הטמעות, ניסוח): [ספקים, אזורים, תנאי אי-שמירה]\n• OCR: [ספק]\n• משלוח דוא״ל: [ספק]\n• ניטור שגיאות: [ספק]\n[מציין מקום]"
+                },
+                "transfers": {
+                    "title": "העברת מידע לחו״ל",
+                    "body": "כאשר מידע מועבר אל מחוץ לישראל, אנו מסתמכים על המנגנונים המותרים לפי תקנות הגנת הפרטיות (העברת מידע אל מאגרי מידע שמחוץ לגבולות המדינה), התשס״א-2001. [מציין מקום]"
+                },
+                "retention": {
+                    "title": "שמירת מידע",
+                    "body": "תוכן הלקוח נשמר במשך תקופת המנוי ונמחק בתוך [X] ימים מסיומה, אלא אם המשרד הורה אחרת או שהדין מחייב שמירה. יומנים נשמרים במשך [X] חודשים. [מציין מקום]"
+                },
+                "security": {
+                    "title": "אבטחת מידע",
+                    "body": "הצפנה בתעבורה ובמנוחה, הפרדה בין לקוחות, בקרת גישה מבוססת תפקידים, קישורי קבצים קצרי מועד ותיעוד ביקורת. [מציין מקום]"
+                },
+                "rights": {
+                    "title": "הזכויות שלכם",
+                    "body": "נושאי מידע רשאים לבקש לעיין במידע עליהם ולתקנו לפי סעיפים 13–14 לחוק הגנת הפרטיות. בקשות הנוגעות לתוכן לקוח מטופלות יחד עם המשרד הרלוונטי כבעל המאגר. [מציין מקום]"
+                },
+                "cookies": {
+                    "title": "עוגיות ואחסון מקומי",
+                    "body": "אנו משתמשים בעוגיות ובאחסון דפדפן הכרחיים בלבד לצורך התחברות והעדפות (כגון שפה). איננו משתמשים בעוגיות פרסום. [מציין מקום]"
+                },
+                "contact": {
+                    "title": "יצירת קשר וממונה על הפרטיות",
+                    "body": "שאלות ובקשות בנושא פרטיות: [כתובת דוא״ל לפרטיות / פרטי הממונה יתווספו]."
+                }
+            }
+        },
+        "accessibilityPage": {
+            "title": "הצהרת נגישות",
+            "intro": "LexFlow מחויבת להנגשת השירות לאנשים עם מוגבלות, בהתאם לחוק שוויון זכויות לאנשים עם מוגבלות, התשנ״ח-1998 ולתקנות שוויון זכויות לאנשים עם מוגבלות (התאמות נגישות לשירות), התשע״ג-2013. [מציין מקום — הנוסח הסופי יסופק על ידי היועץ המשפטי.]",
+            "sections": {
+                "commitment": {
+                    "title": "המחויבות שלנו",
+                    "body": "אנו שואפים להעניק לכל משתמש — לרבות משתמשי קוראי מסך, ניווט במקלדת בלבד והגדלה — חוויה שוויונית. [מציין מקום]"
+                },
+                "standard": {
+                    "title": "התקן",
+                    "body": "השירות מותאם לתקן הישראלי ת״י 5568, המבוסס על הנחיות WCAG 2.0 ברמה AA. [מציין מקום — רמת העמידה תאושר לאחר בדיקת נגישות.]"
+                },
+                "measures": {
+                    "title": "התאמות הנגישות",
+                    "body": "• תמיכה מלאה בעברית מימין לשמאל ובאנגלית.\n• ניווט במקלדת וסימון מוקד נראה.\n• תוויות לשדות טפסים ולכפתורים, והקראת הודעות מצב לקוראי מסך.\n• ניגודיות צבעים מספקת וגודל טקסט קריא. [מציין מקום]"
+                },
+                "limitations": {
+                    "title": "מגבלות ידועות",
+                    "body": "חלק מהאזורים, כגון תצוגה של מסמכים שהועלו על ידי צד שלישי וחלק מהתרשימים, עדיין אינם נגישים במלואם. אנו פועלים לתקן זאת. [מציין מקום]"
+                },
+                "coordinator": {
+                    "title": "רכז הנגישות",
+                    "body": "נתקלתם בבעיית נגישות? פנו לרכז הנגישות שלנו: [שם, טלפון ודוא״ל יתווספו]. נשיב בתוך [X] ימי עסקים."
+                }
+            }
+        }
+    },
+    "connectedAccounts": {
+        "title": "חשבונות מקושרים",
+        "description": "התחברו ל-LexFlow עם חשבון Microsoft 365 או Google של המשרד. ההתחברות עם סיסמה תמשיך לפעול.",
+        "providers": {
+            "microsoft": "Microsoft",
+            "google": "Google"
+        },
+        "linked": "מקושר",
+        "notLinked": "לא מקושר",
+        "link": "קישור",
+        "unlink": "ניתוק",
+        "unlinkConfirm": "לנתק את {{provider}}? לא תוכלו להתחבר באמצעותו עד שתקשרו אותו מחדש.",
+        "unlinked": "{{provider}} נותק",
+        "unlinkFailed": "ניתוק החשבון נכשל.",
+        "linkedSuccess": "{{provider}} קושר בהצלחה. מעכשיו אפשר להתחבר באמצעותו.",
+        "errors": {
+            "already_linked_elsewhere": "החשבון הזה כבר מקושר למשתמש LexFlow אחר.",
+            "invalid_state": "בקשת הקישור פגה. נסו שוב.",
+            "oauth_failed": "קישור החשבון נכשל. נסו שוב."
+        }
+    },
+    "mfa": {
+        "codes": {
+            "title": "שמרו את קודי השחזור",
+            "warning": "שמרו את הקודים במקום בטוח (למשל במנהל סיסמאות). אם תאבדו את הטלפון, כל קוד יאפשר התחברות אחת. הקודים לא יוצגו שוב.",
+            "listLabel": "קודי שחזור",
+            "copyAll": "העתקת הכול",
+            "download": "הורדה כקובץ טקסט",
+            "savedConfirm": "שמרתי את הקודים במקום בטוח",
+            "done": "סיום",
+            "fileHeader": "קודי שחזור ל-LexFlow",
+            "fileFooter": "כל קוד תקף לשימוש אחד. שמרו את הקובץ במקום מאובטח."
+        },
+        "setup": {
+            "title": "הגדרת אימות דו-שלבי",
+            "step1": "1. סרקו את קוד ה-QR באפליקציית אימות",
+            "step1Hint": "למשל Microsoft Authenticator,‏ Google Authenticator או 1Password.",
+            "qrAlt": "קוד QR להוספת LexFlow לאפליקציית האימות",
+            "manualEntry": "לא מצליחים לסרוק? הזינו את המפתח הזה ידנית:",
+            "copySecret": "העתקת המפתח",
+            "step2": "2. הזינו את הקוד בן 6 הספרות שמוצג באפליקציה",
+            "enable": "אימות והפעלה",
+            "invalidCode": "הקוד לא התקבל. ודאו שהשעון בטלפון מוגדר לעדכון אוטומטי ונסו שוב.",
+            "startFailed": "לא ניתן להתחיל את ההגדרה. נסו שוב."
+        },
+        "required": {
+            "title": "המשרד שלכם מחייב אימות דו-שלבי",
+            "description": "כדי להגן על מידע הלקוחות, הגדירו אפליקציית אימות לפני שתמשיכו. זה לוקח כדקה."
+        },
+        "settings": {
+            "title": "אימות דו-שלבי",
+            "description": "הגנו על החשבון באמצעות קוד מאפליקציית אימות, בנוסף לסיסמה.",
+            "on": "פעיל",
+            "off": "כבוי",
+            "loadFailed": "טעינת מצב האימות הדו-שלבי נכשלה.",
+            "requiredByOrg": "המשרד מחייב אימות דו-שלבי. הגדירו אותו עכשיו כדי לשמור על הגישה.",
+            "codesRemaining_one": "נותר קוד שחזור אחד.",
+            "codesRemaining_two": "נותרו שני קודי שחזור.",
+            "codesRemaining_other": "נותרו {{count}} קודי שחזור.",
+            "codesLow": "מומלץ להפיק קודים חדשים בקרוב.",
+            "setUp": "הגדרה",
+            "enabled": "האימות הדו-שלבי הופעל",
+            "disabled": "האימות הדו-שלבי כובה",
+            "regenerate": "הפקת קודי שחזור חדשים",
+            "regenerateDescription": "קודי השחזור הנוכחיים יפסיקו לפעול. הזינו קוד מאפליקציית האימות כדי להמשיך.",
+            "regenerateSubmit": "הפקת קודים",
+            "disable": "כיבוי",
+            "disableBlocked": "המשרד מחייב אימות דו-שלבי, ולכן אי אפשר לכבות אותו.",
+            "disableTitle": "לכבות את האימות הדו-שלבי?",
+            "disableDescription": "החשבון יהיה מוגן בסיסמה בלבד. אשרו עם הסיסמה וקוד עדכני מאפליקציית האימות.",
+            "disableSubmit": "כיבוי האימות"
+        }
+    },
+    "orgSecurity": {
+        "title": "אבטחת המשרד",
+        "description": "ההגדרות האלה חלות על כל המשתמשים במשרד.",
+        "loadFailed": "טעינת הגדרות האבטחה של המשרד נכשלה.",
+        "requireMfa": "חיוב אימות דו-שלבי",
+        "requireMfaDescription": "משתמשים שלא הגדירו אימות דו-שלבי יתבקשו להגדיר אותו לפני שימשיכו לעבוד.",
+        "requireMfaConfirm": "לחייב אימות דו-שלבי לכל המשתמשים במשרד? מי שעדיין לא הגדיר אותו יתבקש לעשות זאת בפעולה הבאה.",
+        "requireMfaConfirmSelf": "עדיין לא הגדרתם אימות דו-שלבי בעצמכם. לאחר ההפעלה תתבקשו להגדיר אותו מיד. להמשיך?",
+        "requireMfaEnable": "הפעלת החיוב",
+        "mfaRequiredOn": "אימות דו-שלבי מחויב כעת",
+        "mfaRequiredOff": "חיוב האימות הדו-שלבי בוטל",
+        "saveFailed": "שמירת ההגדרה נכשלה.",
+        "policySaved": "מדיניות הנתונים ל-AI עודכנה",
+        "saving": "שומר…",
+        "aiPolicy": {
+            "title": "מדיניות עיבוד נתונים ב-AI",
+            "description": "בחרו כיצד מסמכי המשרד יעובדו על ידי מודלי AI.",
+            "allowed": {
+                "label": "מותר שימוש בספקי AI חיצוניים",
+                "description": "מסמכים עשויים להיות מעובדים אצל ספקי AI חיצוניים בתנאי אפס שמירה (הספק אינו שומר את המידע ואינו מאמן עליו מודלים)."
+            },
+            "redacted": {
+                "label": "ספקי AI חיצוניים עם התממה",
+                "description": "מספרי תעודת זהות, מספרי טלפון, כתובות דוא״ל ומספרי חשבונות בנק וכרטיסי אשראי מוסתרים לפני שטקסט כלשהו נשלח לספק AI חיצוני."
+            },
+            "self_hosted_only": {
+                "label": "מודל באירוח עצמי בלבד",
+                "description": "ניתן להשתמש רק במודל שמאורח בשרתי המשרד. אם הוא אינו זמין, תכונות ה-AI מדולגות והמסמכים נשמרים ללא ניתוח AI."
+            }
+        }
+    },
+    "documentStatus": {
+        "aiDisabledBadge": "AI כבוי (מדיניות המשרד)",
+        "aiDisabledByPolicy": "עיבוד ה-AI דולג בגלל מדיניות הנתונים של המשרד. המסמך נשמר ללא ניתוח AI.",
+        "aiDisabledSelfHosted": "עיבוד ה-AI דולג: המשרד מתיר רק מודל באירוח עצמי, והוא לא היה זמין."
+    },
+    "connector": {
+        "title": "חיבור לנט המשפט",
+        "description": "תוסף הדפדפן LexFlow Connector מסנכרן את התיקים, ההחלטות והדיונים שלכם מנט המשפט וממלא טפסי הגשה בחבילות של LexFlow — בתוך החיבור האישי שלכם. פרטי ההתחברות לבית המשפט לעולם לא מגיעים ל-LexFlow.",
+        "disabled": "החיבור כבוי בסביבה זו.",
+        "adapterReady": "מתאם נט המשפט {{version}} פעיל.",
+        "adapterCapture": "מתאם {{version}} בכיול: בינתיים התוסף פועל במצב תיעוד בלבד.",
+        "pairTitle": "חיבור דפדפן",
+        "step1": "התקינו את התוסף LexFlow Connector ב-Chrome או ב-Edge.",
+        "step2": "צרו כאן קוד חיבור חד-פעמי.",
+        "step3": "פתחו את התוסף, הזינו את כתובת LexFlow ואת הקוד.",
+        "createCode": "יצירת קוד חיבור",
+        "codeIs": "קוד חיבור:",
+        "codeExpires": "בתוקף עד {{time}}",
+        "codeFailed": "לא ניתן ליצור קוד חיבור",
+        "devicesTitle": "דפדפנים מחוברים",
+        "noDevices": "עדיין לא חובר דפדפן.",
+        "device": "דפדפן",
+        "lastUsed": "פעיל לאחרונה {{time}}",
+        "neverUsed": "טרם נעשה שימוש",
+        "revoke": "ניתוק",
+        "revoked": "הדפדפן נותק",
+        "revokeFailed": "לא ניתן לנתק את הדפדפן",
+        "courtCasesTitle": "תיקי בית משפט",
+        "courtCasesHelp": "מספרי תיקים ש-LexFlow זיהה. קשרו כל אחד לתיק, ומסמכים ודיונים חדשים ינותבו אליו אוטומטית.",
+        "noCourtCases": "עדיין אין תיקים. הם יופיעו אחרי הסנכרון הראשון או מסמך בית משפט.",
+        "linkTo": "קישור {{number}} לתיק",
+        "notLinked": "לא מקושר",
+        "linked": "התיק קושר",
+        "linkFailed": "לא ניתן לקשר את התיק"
     }
 }

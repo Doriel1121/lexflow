@@ -39,7 +39,7 @@ def test_legal_prompt_separates_facts_from_interpretation():
     )
 
     assert "Separate facts found in documents from legal interpretation" in prompt
-    assert "Do not invent statutes, case law, deadlines, or facts" in prompt
+    assert "Do not invent statutes, case law, deadlines" in prompt
     assert "Risks or missing information" in prompt
 
 

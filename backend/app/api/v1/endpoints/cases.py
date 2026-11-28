@@ -1,19 +1,21 @@
-from typing import List, Annotated
+from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, String
 from sqlalchemy.orm import selectinload
 
-from app.core.dependencies import get_db, get_current_active_user, get_current_org, apply_user_org_filter, RoleChecker, verify_resource_access
+from app.core.dependencies import get_db, get_current_org, apply_user_org_filter, RoleChecker, verify_resource_access
 
 from app.schemas.case import CaseCreate, CaseUpdate, Case as CaseSchema, CaseListItem, CaseNoteCreate, CaseNote, CaseNoteUpdate
 from app.crud.case import case_crud
-from app.crud.user import user_crud
 from app.db.models.user import User as DBUser, UserRole
 from app.db.models.case import Case as DBCase, CaseNote as DBCaseNote
 from app.services.audit import log_audit
 
+import logging
+
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 @router.get("/stats")
@@ -65,6 +67,11 @@ async def create_case(
     """
     Create a new case.
     """
+    from app.core.dependencies import ensure_same_org
+    from app.db.models.client import Client as _Client
+
+    if getattr(case_in, "client_id", None):
+        ensure_same_org(await db.get(_Client, case_in.client_id), current_user, label="Client")
     case = await case_crud.create(db, case_in, current_user.id, org_id)
     
     # Audit Log
@@ -79,7 +86,7 @@ async def create_case(
             metadata_json={"title": case.title}
         )
     except Exception as e:
-        print(f"Failed to create audit log: {e}")
+        logger.warning("Failed to create audit log: %s", type(e).__name__)
     
     return {
         "id": case.id,
@@ -167,6 +174,62 @@ async def read_cases(
         "updated_at": c.updated_at,
     } for c, client_name, documents_count_value, notes_count_value in result.all()]
 
+# ---------------------------------------------------------------------------
+# New Smart Feature Endpoints
+# ---------------------------------------------------------------------------
+
+from pydantic import BaseModel
+from typing import Optional as Opt
+
+class AssignLawyerRequest(BaseModel):
+    lawyer_id: Opt[int] = None  # None to unassign
+
+class BulkUpdateRequest(BaseModel):
+    case_ids: List[int]
+    assigned_lawyer_id: Opt[int] = None
+    status: Opt[str] = None
+
+
+@router.get("/unassigned", response_model=List[CaseSchema])
+async def get_unassigned_cases(
+    db: AsyncSession = Depends(get_db),
+    current_user: DBUser = Depends(RoleChecker([UserRole.ADMIN, UserRole.ORG_ADMIN])),
+    org_id: int = Depends(get_current_org),
+    skip: int = 0,
+    limit: int = 100,
+):
+    """
+    List cases without an assigned lawyer. Org admin only.
+    """
+    from app.db.models.case import CaseStatus as CS
+    result = await db.execute(
+        select(DBCase).where(
+            DBCase.organization_id == org_id,
+            DBCase.assigned_lawyer_id == None,
+            DBCase.status != CS.CLOSED,
+        ).offset(skip).limit(limit)
+    )
+    cases = result.scalars().all()
+    
+    return [{
+        "id": c.id,
+        "title": c.title,
+        "description": c.description,
+        "status": c.status.value if hasattr(c.status, 'value') else c.status,
+        "client_id": c.client_id,
+        "created_by_user_id": c.created_by_user_id,
+        "created_at": c.created_at,
+        "updated_at": c.updated_at,
+        "notes": [],
+        "documents": [],
+        "deadlines": [],
+        "assigned_lawyer_id": None,
+        "assigned_lawyer_name": None,
+        "priority": c.priority if hasattr(c, 'priority') else "normal",
+        "priority_score": c.priority_score if hasattr(c, 'priority_score') else 0.0,
+    } for c in cases]
+
+
 @router.get("/{case_id}", response_model=CaseSchema)
 async def read_case_by_id(
     case_id: int,
@@ -202,8 +265,14 @@ async def read_case_by_id(
         d_dict = {
             "id": d.id,
             "deadline_date": d.deadline_date,
+            "status": getattr(d, "status", "confirmed"),
+            "source": getattr(d, "source", "manual"),
             "deadline_type": d.deadline_type,
+            "title": d.title,
             "description": d.description,
+            "assignee_id": d.assignee_id,
+            "is_completed": bool(d.is_completed),
+            "completed_at": d.completed_at,
             "confidence_score": d.confidence_score,
             "document_id": d.document_id,
             "document_name": d.document.filename if d.document else "Unknown Document",
@@ -259,6 +328,11 @@ async def update_case(
     if not case:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Case not found")
     verify_resource_access(case, current_user)
+    if getattr(case_in, "client_id", None):
+        from app.core.dependencies import ensure_same_org
+        from app.db.models.client import Client as _Client
+
+        ensure_same_org(await db.get(_Client, case_in.client_id), current_user, label="Client")
     
     case = await case_crud.update(db, case_id, case_in)
     # Optional: Add authorization check if current_user has permission to update this case
@@ -300,7 +374,7 @@ async def update_case(
         "updated_at": case.updated_at,
         "notes": [{"id": n.id, "case_id": n.case_id, "user_id": n.user_id, "content": n.content, "created_at": n.created_at, "updated_at": n.updated_at} for n in (case.notes or [])],
         "documents": [{"id": d.id, "filename": d.filename, "s3_url": d.s3_url, "case_id": d.case_id, "uploaded_by_user_id": d.uploaded_by_user_id, "classification": d.classification, "language": d.language, "page_count": d.page_count, "processing_status": d.processing_status.value if hasattr(d.processing_status, 'value') else d.processing_status, "created_at": d.created_at, "updated_at": d.updated_at} for d in (case.documents or [])],
-        "deadlines": [{"id": dl.id, "case_id": dl.case_id, "document_id": dl.document_id, "deadline_date": dl.deadline_date, "deadline_type": dl.deadline_type.value if hasattr(dl.deadline_type, 'value') else dl.deadline_type, "title": dl.title, "description": dl.description, "confidence_score": dl.confidence_score, "is_completed": dl.is_completed, "assignee_id": dl.assignee_id, "created_at": dl.created_at, "updated_at": dl.updated_at} for dl in (case.deadlines or [])]
+        "deadlines": [{"id": dl.id, "case_id": dl.case_id, "document_id": dl.document_id, "deadline_date": dl.deadline_date, "status": getattr(dl, "status", "confirmed"), "source": getattr(dl, "source", "manual"), "deadline_type": dl.deadline_type.value if hasattr(dl.deadline_type, 'value') else dl.deadline_type, "title": dl.title, "description": dl.description, "confidence_score": dl.confidence_score, "is_completed": dl.is_completed, "assignee_id": dl.assignee_id, "created_at": dl.created_at, "updated_at": dl.updated_at} for dl in (case.deadlines or [])]
     }
 
 @router.delete("/{case_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -428,62 +502,6 @@ async def assign_document_to_case(
     return case
 
 
-# ---------------------------------------------------------------------------
-# New Smart Feature Endpoints
-# ---------------------------------------------------------------------------
-
-from pydantic import BaseModel
-from typing import Optional as Opt
-
-class AssignLawyerRequest(BaseModel):
-    lawyer_id: Opt[int] = None  # None to unassign
-
-class BulkUpdateRequest(BaseModel):
-    case_ids: List[int]
-    assigned_lawyer_id: Opt[int] = None
-    status: Opt[str] = None
-
-
-@router.get("/unassigned", response_model=List[CaseSchema])
-async def get_unassigned_cases(
-    db: AsyncSession = Depends(get_db),
-    current_user: DBUser = Depends(RoleChecker([UserRole.ADMIN, UserRole.ORG_ADMIN])),
-    org_id: int = Depends(get_current_org),
-    skip: int = 0,
-    limit: int = 100,
-):
-    """
-    List cases without an assigned lawyer. Org admin only.
-    """
-    from app.db.models.case import CaseStatus as CS
-    result = await db.execute(
-        select(DBCase).where(
-            DBCase.organization_id == org_id,
-            DBCase.assigned_lawyer_id == None,
-            DBCase.status != CS.CLOSED,
-        ).offset(skip).limit(limit)
-    )
-    cases = result.scalars().all()
-    
-    return [{
-        "id": c.id,
-        "title": c.title,
-        "description": c.description,
-        "status": c.status.value if hasattr(c.status, 'value') else c.status,
-        "client_id": c.client_id,
-        "created_by_user_id": c.created_by_user_id,
-        "created_at": c.created_at,
-        "updated_at": c.updated_at,
-        "notes": [],
-        "documents": [],
-        "deadlines": [],
-        "assigned_lawyer_id": None,
-        "assigned_lawyer_name": None,
-        "priority": c.priority if hasattr(c, 'priority') else "normal",
-        "priority_score": c.priority_score if hasattr(c, 'priority_score') else 0.0,
-    } for c in cases]
-
-
 @router.patch("/{case_id}/assign-lawyer")
 async def assign_lawyer_to_case(
     case_id: int,
@@ -498,6 +516,10 @@ async def assign_lawyer_to_case(
     if not case:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Case not found")
     verify_resource_access(case, current_user)
+    if body.lawyer_id is not None:
+        from app.core.dependencies import ensure_same_org
+
+        ensure_same_org(await db.get(DBUser, body.lawyer_id), current_user, label="Lawyer")
 
     old_lawyer_id = case.assigned_lawyer_id
     case.assigned_lawyer_id = body.lawyer_id
@@ -556,6 +578,12 @@ async def bulk_update_cases(
     """
     if not body.case_ids:
         raise HTTPException(status_code=400, detail="No case IDs provided")
+    if len(body.case_ids) > 500:
+        raise HTTPException(status_code=400, detail="Too many cases in one request (max 500)")
+    if body.assigned_lawyer_id is not None:
+        from app.core.dependencies import ensure_same_org
+
+        ensure_same_org(await db.get(DBUser, body.assigned_lawyer_id), current_user, label="Lawyer")
 
     from app.services.case_events import record_case_event
     updated = 0

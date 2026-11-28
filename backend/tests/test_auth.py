@@ -19,7 +19,7 @@ async def test_password_login_returns_token_with_role(client, db_session):
     await db_session.refresh(user)
 
     response = await client.post(
-        "/token",
+        "/v1/auth/login",
         data={"username": "jane.doe@example.com", "password": "secret"},
     )
     assert response.status_code == 200
@@ -34,19 +34,4 @@ async def test_password_login_returns_token_with_role(client, db_session):
     assert payload.get("user_id") == user.id
 
 
-@pytest.mark.asyncio
-async def test_dev_login_creates_admin_if_missing(client, db_session):
-    # dev-login should create an admin user when email not found
-    email = "dev@company.com"
-    response = await client.get(f"/v1/auth/dev-login?email={email}")
-    assert response.status_code == 200
-    data = response.json()
-    assert data["user"]["email"] == email
-    assert data["user"]["role"] == UserRole.ADMIN.value
-    assert "access_token" in data
-
-    # subsequent calls should not create a second user
-    response2 = await client.get(f"/v1/auth/dev-login?email={email}")
-    assert response2.status_code == 200
-    data2 = response2.json()
-    assert data2["user"]["id"] == data["user"]["id"]
+# Dev-login being disabled by default is covered in tests/test_security_regressions.py.

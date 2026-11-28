@@ -36,6 +36,43 @@ logger = logging.getLogger(__name__)
 # Helper: plain-text → TipTap JSON converter
 # ---------------------------------------------------------------------------
 
+def _inline_nodes(line: str) -> List[Dict[str, Any]]:
+    """Text nodes for one line; **bold** spans become bold marks."""
+    nodes: List[Dict[str, Any]] = []
+    for index, part in enumerate(re.split(r"\*\*", line)):
+        if not part:
+            continue
+        node: Dict[str, Any] = {"type": "text", "text": part}
+        if index % 2 == 1:
+            node["marks"] = [{"type": "bold"}]
+        nodes.append(node)
+    return nodes or [{"type": "text", "text": line.replace("**", "")}]
+
+
+_EXHIBIT_REF = re.compile(r"נספח(?:ים)?\s*[\"״']?\s*(\d{1,3})")
+_REF_TAIL = re.compile(
+    r"\s*(?:,\s*)?(?:מצ[\"״]?ב|מצורפ(?:ים|ות|ת)?|המצורפ(?:ים|ות|ת)?|מצורף)?\s*(?:ו?מסומנ(?:ים|ות|ת)?|ו?מסומן|כ)?\s*$"
+)
+
+
+def extract_exhibit_references(text: str) -> List[Dict[str, Any]]:
+    """Exhibits the draft relies on, in order of first mention: "העתק ההסכם מצ"ב ומסומן נספח 2"
+    → {"number": 2, "description": "ההסכם"}. Feeds the exhibit builder and the checklist."""
+    found: Dict[int, Dict[str, Any]] = {}
+    for match in _EXHIBIT_REF.finditer(text or ""):
+        number = int(match.group(1))
+        if number in found:
+            continue
+        before = (text or "")[max(0, match.start() - 160):match.start()]
+        sentence = re.split(r"[.;:\n]\s|\n", before)[-1]
+        copy_at = max(sentence.rfind("העתק "), sentence.rfind("עותק "))
+        if copy_at >= 0:
+            sentence = sentence[copy_at + 5:]
+        description = _REF_TAIL.sub("", sentence).strip(" ,–-")
+        found[number] = {"number": number, "description": description[:140]}
+    return [found[n] for n in sorted(found)]
+
+
 def _plain_text_to_tiptap(text: str) -> Dict[str, Any]:
     """
     Convert plain text (with Markdown-ish headings) to a minimal TipTap JSON
@@ -52,16 +89,17 @@ def _plain_text_to_tiptap(text: str) -> Dict[str, Any]:
     current_paragraph_texts: List[str] = []
 
     def _flush_paragraph():
-        if current_paragraph_texts:
-            combined = " ".join(current_paragraph_texts).strip()
-            if combined:
-                nodes.append(
-                    {
-                        "type": "paragraph",
-                        "content": [{"type": "text", "text": combined}],
-                    }
-                )
-            current_paragraph_texts.clear()
+        # Lines inside one block stay separate lines (hard breaks): a court header puts the
+        # court, the case number and each party on its own line.
+        lines = [line for line in current_paragraph_texts if line]
+        if lines:
+            content: List[Dict[str, Any]] = []
+            for index, line in enumerate(lines):
+                if index:
+                    content.append({"type": "hardBreak"})
+                content.extend(_inline_nodes(line))
+            nodes.append({"type": "paragraph", "content": content})
+        current_paragraph_texts.clear()
 
     for line in text.splitlines():
         stripped = line.strip()
@@ -102,12 +140,18 @@ def _tiptap_to_html(tiptap_json: Dict[str, Any]) -> str:
     """
     Convert a TipTap JSON document to a simple HTML snapshot for PDF generation.
     """
-    html_parts: List[str] = ["<div class='legal-draft'>"]
+    import html as _html
+
+    html_parts: List[str] = ["<div class='legal-draft' dir='rtl'>"]
 
     for node in tiptap_json.get("content", []):
         node_type = node.get("type", "")
         content_nodes = node.get("content", [])
-        text_content = "".join(n.get("text", "") for n in content_nodes if n.get("type") == "text")
+        text_content = "".join(
+            "<br>" if n.get("type") == "hardBreak" else _html.escape(n.get("text", ""))
+            for n in content_nodes
+            if n.get("type") in ("text", "hardBreak")
+        )
 
         if node_type == "heading":
             level = node.get("attrs", {}).get("level", 1)
@@ -160,6 +204,8 @@ def _tiptap_to_plain_text(tiptap_json: Dict[str, Any]) -> str:
     def _extract_text(node: Dict[str, Any]) -> str:
         if node.get("type") == "text":
             return node.get("text", "")
+        if node.get("type") == "hardBreak":
+            return "\n"
         return "".join(_extract_text(child) for child in node.get("content", []))
 
     for node in tiptap_json.get("content", []):
@@ -217,14 +263,22 @@ class DraftInputCollector:
             if doc:
                 context["source_filename"] = doc.filename or ""
                 context["ocr_text"] = doc.content or ""
-                # Try to get document metadata (AI analysis)
-                if hasattr(doc, "document_metadata") and doc.document_metadata:
-                    metadata = doc.document_metadata
-                    if hasattr(metadata, "analysis_json") and metadata.analysis_json:
-                        context["document_analysis"] = metadata.analysis_json
-                    # Extract deadlines
-                    if hasattr(metadata, "deadlines_json") and metadata.deadlines_json:
-                        context["deadlines"] = metadata.deadlines_json
+                # Explicit query: a lazy relationship load cannot run on an async session
+                # (it raised MissingGreenlet in the worker, so drafting never ran there).
+                from app.db.models.document_metadata import DocumentMetadata
+
+                metadata = (
+                    await db.execute(select(DocumentMetadata).where(DocumentMetadata.document_id == doc.id))
+                ).scalars().first()
+                if metadata is not None:
+                    context["document_analysis"] = {
+                        "parties": metadata.entities or [],
+                        "key_dates": metadata.dates or [],
+                        "financial_terms": metadata.amounts or [],
+                        "case_numbers": metadata.case_numbers or [],
+                        "classification": metadata.classification_category,
+                    }
+                    context["deadlines"] = metadata.dates or []
 
         return context
 
@@ -264,6 +318,7 @@ class LegalDraftingService:
             drafting_instructions=instructions,
         )
         context["evidence_pack"] = evidence_pack
+        context["court_context"] = await self._court_context(db, workflow, context, evidence_pack)
 
         # 3. Generate draft text (AI or fallback)
         draft_text = await self._call_ai(db, context, instructions)
@@ -273,10 +328,16 @@ class LegalDraftingService:
         html_snapshot = _tiptap_to_html(tiptap_json)
         content_text = _tiptap_to_plain_text(tiptap_json)
 
-        # 5. Derive a meaningful draft title
+        # 5. Title = the filing's Hebrew name and the case ("הודעה לבית המשפט – <case>")
         case_title = context.get("case_title") or f"Case {workflow.case_id}"
-        filename = context.get("source_filename") or "source document"
-        draft_title = f"Response Draft – {case_title}"
+        draft_title = f"{context['court_context']['document_title']} – {case_title}"
+
+        # Remember which exhibits the draft relies on (the exhibit builder starts from them).
+        meta = dict(workflow.metadata_json or {})
+        meta["exhibit_references"] = extract_exhibit_references(content_text)
+        meta.setdefault("case_number", context["court_context"].get("case_number") or "")
+        meta.setdefault("court", context["court_context"].get("court") or "")
+        workflow.metadata_json = meta
 
         # 6. Check idempotency: if an active draft already exists, skip creation
         existing = await self._get_existing_draft(db, workflow.id)
@@ -309,6 +370,73 @@ class LegalDraftingService:
 
     def _has_hebrew(self, text: str) -> bool:
         return any("֐" <= ch <= "׿" for ch in (text or "")[:4000])
+
+    async def _court_context(
+        self,
+        db: AsyncSession,
+        workflow: DBLegalWorkflow,
+        context: Dict[str, Any],
+        evidence_pack: Any,
+    ) -> Dict[str, Any]:
+        """Facts a pleading's header needs: court, case number, which party we represent."""
+        from app.core.legal_workflow_constants import RESPONSE_TYPE_GUIDANCE, RESPONSE_TYPE_TITLES, ResponseType
+        from app.db.models.client import Client
+        from app.db.models.document_metadata import DocumentMetadata
+        from app.services.israeli_entities import extract_case_numbers
+
+        meta = workflow.metadata_json or {}
+        response_type = meta.get("response_type") or ResponseType.OTHER.value
+        text = context.get("ocr_text") or ""
+
+        court = meta.get("court") or ""
+        if not court:
+            match = re.search(r"(בית\s+(?:ה)?משפט[^\n,]{2,60}|בית\s+הדין[^\n,]{2,60})", text[:1500])
+            court = " ".join(match.group(1).split()) if match else ""
+
+        case_number = meta.get("case_number") or ""
+        if not case_number:
+            found = extract_case_numbers(text[:4000])
+            if not found and workflow.source_document_id:
+                stored = (
+                    await db.execute(
+                        select(DocumentMetadata.case_numbers).where(
+                            DocumentMetadata.document_id == workflow.source_document_id
+                        )
+                    )
+                ).scalar()
+                found = list(stored or [])
+            case_number = found[0] if found else ""
+
+        client_name = ""
+        case_row = (await db.execute(select(DBCase).where(DBCase.id == workflow.case_id))).scalars().first()
+        if case_row and case_row.client_id:
+            client = await db.get(Client, case_row.client_id)
+            client_name = client.name if client else ""
+
+        our_party, our_role = "", ""
+        if client_name:
+            client_words = set(re.sub(r"\([^)]*\)", "", client_name).split())
+            for party in getattr(evidence_pack, "parties", []) or []:
+                name = party.get("name") if isinstance(party, dict) else str(party)
+                overlap = client_words & set((name or "").split())
+                if name and len(overlap) >= min(2, len(client_words)):
+                    our_party = name
+                    our_role = (party.get("role") if isinstance(party, dict) else "") or ""
+                    break
+
+        # "בית משפט השלום בתל אביב-יפו" → header "בבית משפט השלום בתל אביב-יפו" (never doubled).
+        court_header = ("ב" + court) if court.startswith("בית") else (court or "")
+        return {
+            "court_header": court_header,
+            "response_type": response_type,
+            "document_title": RESPONSE_TYPE_TITLES.get(response_type, RESPONSE_TYPE_TITLES[ResponseType.OTHER.value]),
+            "guidance": RESPONSE_TYPE_GUIDANCE.get(response_type, RESPONSE_TYPE_GUIDANCE[ResponseType.OTHER.value]),
+            "court": court,
+            "case_number": case_number,
+            "client_name": client_name,
+            "our_party": our_party or client_name,
+            "our_role": our_role,
+        }
 
     async def _call_ai(
         self,
@@ -351,6 +479,9 @@ class LegalDraftingService:
                 provider=provider,
                 input_text=prompt,
             ) as usage:
+                from app.services.ai_policy import prepare_text
+
+                prompt = await prepare_text(context.get("organization_id"), provider, prompt)
                 result = await asyncio.wait_for(
                     provider.generate_text(prompt),
                     timeout=120.0,
@@ -403,34 +534,45 @@ class LegalDraftingService:
                 f"{pack.drafting_instructions or instructions}\n"
             )
 
-        prompt = f"""You are a senior Israeli litigation attorney drafting a formal legal response document.
+        court = context.get("court_context") or {}
+        our_party = court.get("our_party") or "[שם הצד המיוצג]"
+        our_role = court.get("our_role") or "[תפקיד הצד המיוצג: התובעת / הנתבעת / המבקשת / המשיבה]"
 
-CASE INFORMATION
-----------------
-Case Title: {pack.case.get('title') or context.get('case_title', 'Unknown Case')}
-Case Description: {pack.case.get('description') or context.get('case_description', '')}
-Source Document Type: {doc_type}
-Jurisdiction: {jurisdiction or 'Israel'}
-Court Profile: {court_profile or {}}
+        prompt = f"""You are a senior Israeli litigation attorney. Draft the court filing described below, ready for a lawyer to review and file through נט המשפט.
 
-DOCUMENT SUMMARY
-----------------
+FILING
+------
+Type: {court.get('document_title') or 'מסמך לבית המשפט'}
+Structure for this type: {court.get('guidance') or ''}
+Court: {court.get('court') or '[שם בית המשפט]'}
+Case number: {court.get('case_number') or '[מספר תיק]'}
+We represent: {our_party} ({our_role})
+
+CASE
+----
+Case title: {pack.case.get('title') or context.get('case_title', '')}
+Case description: {pack.case.get('description') or context.get('case_description', '')}
+Source court document: {doc_type}
+Jurisdiction: {jurisdiction or 'Israel'} {court_profile or ''}
+
+SOURCE DOCUMENT SUMMARY
+-----------------------
 {doc_summary}
 
-PARTIES
+PARTIES (with roles and ID / company numbers as written in the file)
 -------
 {parties}
 
 CLAIMS / ALLEGATIONS
-----------------====
+--------------------
 {claims}
 
 KEY FACTS
--------==
+---------
 {key_facts}
 
-DATES / DEADLINES
-----------------=
+DATES AND DEADLINES
+-------------------
 {dates}
 
 AMOUNTS
@@ -438,55 +580,41 @@ AMOUNTS
 {amounts}
 
 OBLIGATIONS
--------====
+-----------
 {obligations}
 
-IDENTIFIED RISKS
-----------------
+RISKS
+-----
 {risks}
 
 MISSING OR WEAK EVIDENCE
------------------------=
+------------------------
 {missing_items}
 
-SOURCE EXCERPTS WITH REFERENCES
-------------------------------=
+SOURCE EXCERPTS
+---------------
 {excerpts}
-
 {extra_instructions}
+FORMAT (Israeli court filing, Hebrew, plain text)
+------
+Write in formal legal Hebrew. Separate blocks with ONE blank line; lines inside a block stay on separate lines.
+1. Header block: "{court.get('court_header') or 'בבית משפט [שם בית המשפט]'}" on the first line (exactly this text) and the case number "{court.get('case_number') or '[מספר תיק]'}" on the second line.
+2. Parties: one block per side. Each line "<role>: <name>, <ID label> <number>" exactly as in the file (ת"ז / ח"פ), then "ע"י ב"כ עו"ד ____" when the lawyer is unknown. Between the sides, a block containing only "- נ ג ד -".
+3. Title: one line "# <title>" (centered by the system).
+4. Body: numbered paragraphs, each its own block, "1. ...", "2. ..."; sub-points "2.1 ...". Short sentences, one point per paragraph.
+5. Exhibits: when relying on a document from the file, write "העתק <document> מצ"ב ומסומן נספח <N>", numbering exhibits 1, 2, 3... in order of first mention. Only cite documents that appear in the file.
+6. Ending: the relief requested (where the type calls for it), then a signature block:
+____________________
+[שם עורך הדין], עו"ד
+ב"כ {our_role}
 
-DRAFTING INSTRUCTIONS
-----------------=====
-Draft a complete, professional legal response document with the following structure:
-
-# [Document Title — e.g., "Statement of Defense" or "Response to Claim"]
-
-## Introduction
-Brief introduction identifying the responding party and the matter.
-
-## Factual Background
-Summary of relevant facts from our client's perspective.
-
-## Legal Arguments
-Numbered legal arguments responding to each claim or issue in the source document.
-Each argument should reference applicable law where relevant.
-
-## Relief Requested
-Clear statement of what the responding party is requesting from the court.
-
-## Conclusion
-Brief closing paragraph.
-
-REQUIREMENTS:
-- Write in formal legal Hebrew if the source document is in Hebrew, otherwise in English.
-- Use markdown headings (# ## ###) to structure the document.
-- Be thorough and professional.
-- Ground factual assertions in the provided evidence pack and source excerpts.
-- Do not invent facts, parties, dates, amounts, laws, or procedural history.
-- If evidence is missing or weak, draft cautiously and phrase the point as subject to lawyer review.
-- Use the source excerpt references internally to stay grounded, but do not output raw citation labels unless useful to the document.
-- Do not include placeholder instructions; write the actual substantive content.
-- Output ONLY the document text, no preamble or explanation.
+RULES
+-----
+- Ground every fact, date, amount and name in the file above. Never invent facts, parties, ID numbers, amounts, dates, case law or statutes.
+- Where a needed fact is missing, write "____" or a bracketed placeholder ("[להשלים: ...]") instead of guessing.
+- Respond to what the source document actually requires of our side (its instructions and deadlines), not to everything in it.
+- Do not use markdown other than the single "#" title line. No bold, no bullet lists, no tables.
+- Output ONLY the filing text: no preamble, notes or explanations.
 """
         return prompt
 
@@ -553,52 +681,24 @@ REQUIREMENTS:
         return "\n\n".join(lines)
 
     def _placeholder_draft(self, context: Dict[str, Any]) -> str:
-        """
-        Structured placeholder draft for when AI is unavailable.
-        """
-        case_title = context.get("case_title") or f"Case {context.get('case_id', 'Unknown')}"
-        doc_type = (context.get("document_analysis") or {}).get("document_type", "the submitted document")
-        return f"""# Statement of Defense
-
-## Introduction
-
-This document constitutes the formal response of the defendant in the matter of {case_title}.
-The responding party hereby addresses the claims raised in {doc_type}.
-
-## Factual Background
-
-The facts of this matter, as understood by the responding party, are as follows:
-
-The matter arose from circumstances that are described in detail in the source document provided to this workflow.
-The responding party disputes the characterization of events as presented by the opposing side.
-
-## Legal Arguments
-
-### Argument 1: Standing and Jurisdiction
-
-The court has jurisdiction over this matter pursuant to applicable law. The parties have properly submitted to the jurisdiction of this court.
-
-### Argument 2: Response to Principal Claims
-
-The responding party denies the principal claims as stated and asserts that the evidence supports a contrary conclusion.
-
-### Argument 3: Applicable Legal Standards
-
-Under the applicable legal standards, the burden of proof rests with the party making the affirmative claim. The responding party submits that this burden has not been met.
-
-## Relief Requested
-
-For the foregoing reasons, the responding party respectfully requests that the court:
-
-1. Dismiss the claims in their entirety, or in the alternative;
-2. Grant such other relief as the court deems just and proper.
-
-## Conclusion
-
-The responding party respectfully submits this response and requests that the court accept and consider it in full.
-
-*[This draft was generated automatically. Please review and edit before submission.]*
-"""
+        """Court-format skeleton for when AI is unavailable: the structure is real, every
+        fact is a visible placeholder — nothing is invented."""
+        court = context.get("court_context") or {}
+        title = court.get("document_title") or "מסמך לבית המשפט"
+        role = court.get("our_role") or "[תפקיד הצד המיוצג]"
+        blocks = [
+            (court.get("court_header") or "בבית משפט [שם בית המשפט]") + "\n" + (court.get("case_number") or "[מספר תיק]"),
+            role + ": " + (court.get("our_party") or "[שם]") + ', [ת"ז / ח"פ]' + "\n" + 'ע"י ב"כ עו"ד ____',
+            "- נ ג ד -",
+            '[תפקיד הצד שכנגד]: [שם], [ת"ז / ח"פ]',
+            "# " + title,
+            "1. [להשלים: הרקע ומה נדרש מאיתנו לפי המסמך שהתקבל]",
+            "2. [להשלים: עמדתנו, בפסקאות ממוספרות]",
+            "3. [להשלים: הסעד המבוקש]",
+            "____________________\n[שם עורך הדין], עו\"ד\nב\"כ " + role,
+            "[טיוטה זו נוצרה ללא שירות AI זמין — יש להשלים לפני הגשה]",
+        ]
+        return "\n\n".join(blocks)
 
     async def _get_existing_draft(
         self, db: AsyncSession, workflow_id: int

@@ -24,27 +24,17 @@ Changes from previous version:
 
 import asyncio
 import logging
-import time
+import random
+from datetime import datetime
 from celery import shared_task
-from app.core.config import settings
 from app.db.session import CeleryAsyncSessionLocal
 from app.crud.document import document_crud
 from app.db.models.document import DocumentProcessingStatus, DocumentChunk, Document
-from app.services.ocr import ocr_service
-from app.services.document_chunker import document_chunker
-from app.services.ai.ner_service import ner_service
-from app.services.text_normalization import text_normalization_service
-from app.db.models.deadline import Deadline, DeadlineType
-import dateparser
-from app.services.document_intelligence import document_intelligence_service
 from app.services.llm import llm_service
 from app.services.ai_utils import valid_embedding
-from app.services.document_notifications import create_org_notification
 from app.services.document_pipeline import run_document_pipeline
 from app.services.processing_telemetry import emit_stage, record_processing_error
-from sqlalchemy import select, delete, update, text
-from app.db.models.document_processing_log import DocumentProcessingLog
-import traceback as tb
+from sqlalchemy import select, update
 
 logger = logging.getLogger(__name__)
 
@@ -56,15 +46,77 @@ def run_async(coro):
 
 # ── Batched embedding task ────────────────────────────────────────────────
 
-@shared_task(bind=True, max_retries=5, retry_backoff=True)
-def embed_chunk_batch_task(self, document_id: int, chunk_ids: list[int]):
+@shared_task(bind=True, max_retries=8)
+def embed_chunk_batch_task(self, document_id: int, chunk_ids: list[int], run_id: str | None = None):
     """Generate embeddings for a BATCH of chunks and update document progress.
-    Instead of 1 task per chunk, we process multiple chunks per task to reduce
-    Celery overhead and Redis queue pressure.
+    Batches from a superseded run (the document was re-processed) are ignored, so
+    they can never advance the new run's counters.
+
+    Any failure (provider 429, transient network error, DB hiccup, unexpected bug)
+    re-queues the batch with exponential backoff instead of recording its chunks as
+    failed. Only the final attempt gives up, and it still counts the chunks as processed
+    (failed), so the document always finishes (as "partial") instead of stalling with
+    its progress counter short of the total.
     """
+    from app.core.ai_provider import AIRateLimited, AITransientError
+
+    final_attempt = self.request.retries >= (self.max_retries or 0)
+
+    async def _touch_heartbeat():
+        # Keep the reaper from treating a document as stuck while its batches back off.
+        async with CeleryAsyncSessionLocal() as db:
+            await db.execute(
+                update(Document).where(Document.id == document_id).values(last_heartbeat_at=datetime.utcnow())
+            )
+            await db.commit()
+
+    try:
+        run_async(_embed_batch(document_id, chunk_ids, run_id, raise_transient=not final_attempt))
+        return
+    except (AIRateLimited, AITransientError, asyncio.TimeoutError) as exc:
+        reason: Exception = exc
+    except Exception as exc:
+        if final_attempt:
+            logger.exception(
+                "[Doc %s] Embedding batch failed permanently; counting %s chunks as failed.",
+                document_id, len(chunk_ids),
+            )
+            run_async(_embed_batch(document_id, chunk_ids, run_id, raise_transient=False, give_up=True))
+            return
+        reason = exc
+
+    countdown = min(300, 15 * (2 ** self.request.retries)) + random.uniform(0, 10)
+    logger.warning(
+        "[Doc %s] Embedding batch hit %s; retry %s/%s in %.0fs.",
+        document_id, type(reason).__name__, self.request.retries + 1, self.max_retries, countdown,
+    )
+    try:
+        run_async(_touch_heartbeat())
+    except Exception:
+        pass
+    raise self.retry(exc=reason, countdown=countdown)
+
+
+async def _embed_batch(
+    document_id: int,
+    chunk_ids: list[int],
+    run_id: str | None,
+    *,
+    raise_transient: bool,
+    give_up: bool = False,
+):
+    """Embed one batch and advance the document's counters. ``give_up`` skips the provider
+    call and records the batch as failed (used after the last retry)."""
     async def _run():
         if not chunk_ids:
             return
+
+        async with CeleryAsyncSessionLocal() as db:
+            current = await db.execute(select(Document.processing_run_id).where(Document.id == document_id))
+            current_run = current.scalar_one_or_none()
+            if run_id and current_run and current_run != run_id:
+                logger.info("[Doc %s] Ignoring embedding batch from superseded run.", document_id)
+                return
 
         async with CeleryAsyncSessionLocal() as db:
             # Load chunks in one query, then preserve original order.
@@ -86,19 +138,27 @@ def embed_chunk_batch_task(self, document_id: int, chunk_ids: list[int]):
             texts: list[str] = [
                 (c.text_content if c else "") for c in ordered_chunks
             ]
-            vectors = await llm_service.generate_embeddings(
-                texts,
-                db=db,
-                organization_id=organization_id,
-                task_type="embedding.document_chunk_batch",
-            )
+            if give_up:
+                vectors = [None for _ in texts]
+            else:
+                vectors = await llm_service.generate_embeddings(
+                    texts,
+                    db=db,
+                    organization_id=organization_id,
+                    task_type="embedding.document_chunk_batch",
+                    raise_transient=raise_transient,
+                )
 
+            from app.services.llm import current_embedding_model
+
+            model_name = current_embedding_model()
             failed_in_batch = 0
             for chunk, vector in zip(ordered_chunks, vectors):
                 if not chunk:
                     continue
                 if valid_embedding(vector):
                     chunk.embedding = vector
+                    chunk.embedding_model = model_name
                 else:
                     failed_in_batch += 1
 
@@ -117,7 +177,10 @@ def embed_chunk_batch_task(self, document_id: int, chunk_ids: list[int]):
             await db.execute(
                 update(Document)
                 .where(Document.id == document_id)
-                .values(processed_chunks=Document.processed_chunks + len(chunk_ids))
+                .values(
+                    processed_chunks=Document.processed_chunks + len(chunk_ids),
+                    last_heartbeat_at=datetime.utcnow(),
+                )
             )
             await db.commit()
 
@@ -131,80 +194,83 @@ def embed_chunk_batch_task(self, document_id: int, chunk_ids: list[int]):
                 await db.commit()
 
         # ── Atomic completion check ───────────────────────────────────
-        # Only ONE batch task will successfully flip the status to COMPLETED
-        # because we use a WHERE clause that checks the current state.
+        # Exactly one batch flips the stage to "finalizing" (conditional UPDATE), then
+        # runs the shared finalize step (status, partial/complete, notification).
         async with CeleryAsyncSessionLocal() as db:
-            result = await db.execute(
-                update(Document)
-                .where(
-                    Document.id == document_id,
-                    Document.processed_chunks >= Document.total_chunks,
-                    Document.processing_stage != "completed",
-                    Document.total_chunks > 0,
-                )
-                .values(
-                    processing_status=DocumentProcessingStatus.COMPLETED,
-                    processing_progress=100.0,
-                )
-            )
+            conditions = [
+                Document.id == document_id,
+                Document.processed_chunks >= Document.total_chunks,
+                Document.total_chunks > 0,
+                Document.processing_status != DocumentProcessingStatus.COMPLETED,
+                Document.processing_stage != "finalizing",
+            ]
+            if run_id:
+                conditions.append(Document.processing_run_id == run_id)
+            result = await db.execute(update(Document).where(*conditions).values(processing_stage="finalizing"))
             await db.commit()
+            won = result.rowcount > 0
+            org_res = await db.execute(select(Document.organization_id).where(Document.id == document_id))
+            organization_id = org_res.scalar_one_or_none()
 
-            if result.rowcount > 0:
-                doc = await document_crud.get(db, document_id)
-                if doc:
-                    failed = doc.embedding_failed_count or 0
-                    doc.processing_stage = (
-                        "completed_embedding_partial" if failed > 0 else "completed"
-                    )
-                    health = dict(doc.ai_health or {})
-                    health["embedding"] = "partial" if failed > 0 else "ok"
-                    doc.ai_health = health
-                    await db.commit()
-                logger.info(f"[Doc {document_id}] ✅ All embeddings done (this batch won the race).")
-                doc = await document_crud.get(db, document_id)
-                if doc:
-                    emit_stage(
-                        document_id=document_id,
-                        organization_id=doc.organization_id,
-                        stage="embedding_batch_complete",
-                        duration_ms=0,
-                        status="ok",
-                        failed_chunks=doc.embedding_failed_count or 0,
-                    )
-                    try:
-                        await create_org_notification(
-                            db,
-                            organization_id=doc.organization_id,
-                            event_type="DOCUMENT_PROCESSED",
-                            title="Document Processed",
-                            message=f"Document '{doc.filename}' is ready.",
-                            source_type="document",
-                            source_id=document_id,
-                        )
-                    except Exception as broadcast_err:
-                        logger.error(f"[Doc {document_id}] Completion notification failed: {broadcast_err}", exc_info=True)
+        if won:
+            from app.services.document_pipeline import _finalize_document
 
-    run_async(_run())
+            logger.info(f"[Doc {document_id}] All embedding batches done; finalizing.")
+            await _finalize_document(document_id, organization_id, CeleryAsyncSessionLocal)
+            emit_stage(
+                document_id=document_id,
+                organization_id=organization_id,
+                stage="embedding_batch_complete",
+                duration_ms=0,
+                status="ok",
+            )
+
+    await _run()
 
 
 # Keep backward-compatible single-chunk task (delegates to batch)
-@shared_task(bind=True, max_retries=5, retry_backoff=True)
+@shared_task(bind=True)
 def embed_chunk_task(self, document_id: int, chunk_id: int):
     """Legacy single-chunk task — delegates to batch task."""
     embed_chunk_batch_task.delay(document_id, [chunk_id])
 
 
-@shared_task(bind=True, max_retries=3, retry_backoff=True)
-def process_document_pipeline(self, document_id: int, file_path: str, user_id: int, organization_id: int):
-    """
-    Entry point for the document processing pipeline (called by upload API).
-    Runs the complete pipeline in a single sequential task.
-    """
-    logger.info(f"[Doc {document_id}] Pipeline started. file_path={file_path}")
+@shared_task(bind=True, max_retries=2, default_retry_delay=60)
+def process_document_pipeline(
+    self,
+    document_id: int,
+    file_path: str,
+    user_id: int | None,
+    organization_id: int | None,
+    run_id: str | None = None,
+):
+    """Entry point for document processing. Idempotent per ``run_id``: redelivered or
+    duplicate messages for the same run are skipped by the pipeline's claim step.
+    Unexpected errors are retried (bounded by documents.processing_attempts)."""
+    import random
+
+    from app.services.fairness import acquire_slot, release_slot
+
+    effective_run = run_id or f"legacy-{document_id}"
+    if not acquire_slot(organization_id, effective_run):
+        # Firm at its concurrency cap: re-queue (not a retry/attempt) so other firms proceed.
+        process_document_pipeline.apply_async(
+            kwargs={
+                "document_id": document_id,
+                "file_path": file_path,
+                "user_id": user_id,
+                "organization_id": organization_id,
+                "run_id": run_id,
+            },
+            countdown=random.randint(15, 45),
+        )
+        logger.info("[Doc %s] Firm %s at concurrency cap; re-queued.", document_id, organization_id)
+        return
+    logger.info(f"[Doc {document_id}] Pipeline started.")
 
     def _queue_embed_batch(doc_id: int, batch_ids: list[int]) -> None:
         from app.core.celery import safe_task_delay
-        safe_task_delay(embed_chunk_batch_task, document_id=doc_id, chunk_ids=batch_ids)
+        safe_task_delay(embed_chunk_batch_task, document_id=doc_id, chunk_ids=batch_ids, run_id=run_id)
 
     async def _run():
         await run_document_pipeline(
@@ -215,14 +281,38 @@ def process_document_pipeline(self, document_id: int, file_path: str, user_id: i
             session_factory=CeleryAsyncSessionLocal,
             allow_embed_fanout=True,
             queue_embed_batch=_queue_embed_batch,
+            run_id=run_id,
         )
     try:
         run_async(_run())
+        release_slot(organization_id, effective_run)
     except Exception as exc:
+        release_slot(organization_id, effective_run)
         try:
             asyncio.run(_log_top_level_failure(document_id, exc))
         except Exception:
             pass
+        if self.request.retries < self.max_retries:
+            # Re-run the same run id; the claim step allows it because the doc is not COMPLETED.
+            raise self.retry(exc=exc, countdown=60 * (self.request.retries + 1))
+        asyncio.run(_mark_failed_final(document_id, run_id, exc))
+
+
+async def _mark_failed_final(document_id: int, run_id: str | None, exc: Exception) -> None:
+    async with CeleryAsyncSessionLocal() as db:
+        conditions = [Document.id == document_id]
+        if run_id:
+            conditions.append(Document.processing_run_id == run_id)
+        await db.execute(
+            update(Document)
+            .where(*conditions)
+            .values(
+                processing_status=DocumentProcessingStatus.FAILED,
+                processing_stage="failed",
+                failure_reason=f"processing_error:{type(exc).__name__}",
+            )
+        )
+        await db.commit()
 
 
 async def _log_top_level_failure(document_id: int, exc: Exception) -> None:

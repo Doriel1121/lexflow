@@ -13,8 +13,10 @@ i18n
       en: { translation: en },
       he: { translation: he },
     },
-    fallbackLng: 'en',
+    // Primary market is Israel: unknown/unsupported languages fall back to Hebrew.
+    fallbackLng: 'he',
     supportedLngs: ['en', 'he'],
+    nonExplicitSupportedLngs: true,
     interpolation: {
       escapeValue: false, // React already escapes
     },
@@ -25,25 +27,21 @@ i18n
     },
   });
 
-// Apply RTL direction and language attributes whenever language changes
-i18n.on('languageChanged', (lng) => {
-  const dir = lng === 'he' ? 'rtl' : 'ltr';
+function applyDirection(lng: string | undefined) {
+  const lang = lng?.toLowerCase().startsWith('en') ? 'en' : 'he';
+  const dir = lang === 'he' ? 'rtl' : 'ltr';
   document.documentElement.dir = dir;
-  document.documentElement.lang = lng;
+  document.documentElement.lang = lang;
   if (document.body) {
     document.body.dir = dir;
-    document.body.lang = lng;
+    document.body.lang = lang;
   }
-});
-
-// Set initial direction and language
-const savedLang = localStorage.getItem('lexflow_lang') || navigator.language.split('-')[0];
-const initialDir = savedLang === 'he' ? 'rtl' : 'ltr';
-document.documentElement.dir = initialDir;
-document.documentElement.lang = savedLang;
-if (document.body) {
-  document.body.dir = initialDir;
-  document.body.lang = savedLang;
 }
+
+// Apply RTL direction and language attributes whenever language changes
+i18n.on('languageChanged', applyDirection);
+
+// Initial direction from the language i18next actually resolved
+applyDirection(i18n.resolvedLanguage ?? i18n.language);
 
 export default i18n;

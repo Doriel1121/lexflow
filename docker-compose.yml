@@ -1,30 +1,29 @@
 # ============================================================
-# LEXFLOW — docker-compose.yml
+# LEXFLOW — docker-compose.yml  (LOCAL DEVELOPMENT ONLY)
 # ============================================================
 # Services:
-#   db            PostgreSQL + pgvector
-#   redis         Celery broker + cache
-#   backend       FastAPI API process only
-#   celery_worker Celery worker process only
-#   frontend      React SPA served by nginx
+#   db            PostgreSQL 15 + pgvector 0.8
+#   redis         Celery broker, rate limits, token revocation, cache
+#   backend       FastAPI API (auto-migrates + seeds in development)
+#   celery_worker Celery worker (documents + ai + default queues)
+#   celery_beat   Celery beat scheduler (reaper, deadline alerts, purge, analytics)
+#   frontend      React SPA served by nginx (profile: frontend)
 #
-# Usage:
-#   Development  →  docker compose up --build
-#                   (runs: db, redis, backend, celery | no frontend by default)
+#   docker compose up --build
+#   docker compose --profile frontend up --build
 #
-#   With frontend →  docker compose --profile frontend up --build
-#                    (adds frontend nginx to dev)
+# Production does NOT use this file: run api / worker / beat / migrate as separate
+# services with managed Postgres + Redis (see PRODUCTION_READINESS_PLAN.md §5).
 # ============================================================
 
 services:
 
-  # ── PostgreSQL + pgvector ─────────────────────────────────
   db:
-    image: ankane/pgvector:latest
+    image: pgvector/pgvector:0.8.0-pg15
     container_name: lexflow_db
     restart: unless-stopped
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     env_file:
       - ./.env
     environment:
@@ -40,13 +39,12 @@ services:
       retries: 10
       start_period: 10s
 
-  # ── Redis (Celery broker + result backend + cache) ─────────
   redis:
     image: redis:7-alpine
     container_name: lexflow_redis
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -55,7 +53,6 @@ services:
       timeout: 3s
       retries: 5
 
-  # ── FastAPI backend (API only) ─────────────────────────────
   backend:
     build:
       context: ./backend
@@ -69,11 +66,10 @@ services:
       redis:
         condition: service_healthy
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     env_file:
       - ./.env
     environment:
-      APP_ENV: development
       ENVIRONMENT: development
       LEXFLOW_PROCESS_MODE: api
       RUN_MIGRATIONS_ON_STARTUP: "true"
@@ -81,40 +77,37 @@ services:
       UVICORN_RELOAD: "true"
       DOCUMENT_PROCESSING_MODE: celery
       ENABLE_TEST_UPLOAD_BYPASS: "true"
+      ENABLE_DEV_LOGIN: "true"
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+      PUBLIC_API_URL: http://localhost:8000
     volumes:
       - ./backend:/app/backend
     working_dir: /app/backend
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/healthz"]
       interval: 30s
-      timeout: 10s
+      timeout: 5s
       retries: 3
       start_period: 40s
 
-  # ── Celery worker (background processing only) ─────────────
   celery_worker:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    image: lexflow-celery:latest
+    image: lexflow-backend:latest
     container_name: lexflow_celery
     restart: unless-stopped
     depends_on:
-      db:
-        condition: service_healthy
+      backend:
+        condition: service_started
       redis:
         condition: service_healthy
     env_file:
       - ./.env
     environment:
-      APP_ENV: development
       ENVIRONMENT: development
       LEXFLOW_PROCESS_MODE: worker
-      RUN_MIGRATIONS_ON_STARTUP: "false"
-      RUN_SEED_ON_STARTUP: "false"
       CELERY_CONCURRENCY: "4"
-      CELERY_POOL: threads
-      CELERY_QUEUES: default,documents,ai,celery
+      CELERY_POOL: prefork
+      CELERY_QUEUES: default,documents,ai
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
     volumes:
       - ./backend:/app/backend
     working_dir: /app/backend
@@ -125,13 +118,30 @@ services:
       retries: 3
       start_period: 40s
 
-  # ── React frontend (nginx) ────────────────────────────────
+  celery_beat:
+    image: lexflow-backend:latest
+    container_name: lexflow_celery_beat
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+      celery_worker:
+        condition: service_started
+    env_file:
+      - ./.env
+    environment:
+      ENVIRONMENT: development
+      LEXFLOW_PROCESS_MODE: beat
+    volumes:
+      - ./backend:/app/backend
+    working_dir: /app/backend
+
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
       args:
-        VITE_API_BASE_URL: http://localhost:8000
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000}
     image: lexflow-frontend:latest
     container_name: lexflow_frontend
     restart: unless-stopped
@@ -140,7 +150,7 @@ services:
       backend:
         condition: service_healthy
     ports:
-      - "3000:80"
+      - "127.0.0.1:3000:80"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost/health"]
       interval: 30s
@@ -148,7 +158,6 @@ services:
       retries: 3
       start_period: 10s
 
-# ── Named volumes ─────────────────────────────────────────────
 volumes:
   pgdata:
     driver: local

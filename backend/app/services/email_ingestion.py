@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 from datetime import datetime
 from typing import Optional
 
@@ -16,39 +17,47 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from app.db.models.email_config import EmailConfig
-from app.db.models.document import Document, DocumentProcessingStatus
+from app.db.models.document import Document
 from app.crud.document import document_crud
 from app.schemas.document import DocumentCreate
 from app.services.storage import storage_service
 from app.services.audit import log_audit
-from app.services.document_processing_task import document_processing_service
+from app.services import document_queue
+from app.services.storage import ALLOWED_EXTENSIONS as STORAGE_EXTENSIONS, sniff_matches_extension
 
 logger = logging.getLogger(__name__)
 
 # ── Allowed MIME types ────────────────────────────────────────────────────────
-ALLOWED_MIME_PREFIXES = (
-    "application/pdf",
-    "image/",
-    "application/msword",
-    "application/vnd.openxmlformats",
-    "application/octet-stream",   # Postman / some providers send this for PDFs
-)
-
-# Allowed extensions as fallback when MIME is generic
-ALLOWED_EXTENSIONS = {".pdf", ".jpg", ".jpeg", ".png", ".tiff", ".tif", ".doc", ".docx"}
+# Attachments are accepted by extension AND verified by content sniffing (MIME headers
+# from email senders are unreliable). Signature images in .txt etc. are skipped.
+ALLOWED_EXTENSIONS = STORAGE_EXTENSIONS - {".txt"}
 
 MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024  # 20 MB
 
 
-def _is_allowed(content_type: str, filename: str = "") -> bool:
-    ct = (content_type or "").lower().split(";")[0].strip()
-    if any(ct.startswith(p) for p in ALLOWED_MIME_PREFIXES):
-        return True
+def _is_allowed(content_type: str, filename: str = "", file_bytes: bytes = b"", allow_text: bool = False) -> bool:
     ext = os.path.splitext(filename or "")[-1].lower()
-    allowed_by_ext = ext in ALLOWED_EXTENSIONS
-    if allowed_by_ext:
-        logger.info("email_ingestion: MIME '%s' not whitelisted but extension '%s' is — accepting", ct, ext)
-    return allowed_by_ext
+    if ext == ".txt" and allow_text:
+        return True  # an email body we chose to keep (court notifications)
+    if ext not in ALLOWED_EXTENSIONS:
+        return False
+    return sniff_matches_extension(file_bytes[:8192], ext)
+
+
+_COURT_SENDER = re.compile(r"court\.gov\.il|judiciary|נט[\s-]?המשפט", re.IGNORECASE)
+_COURT_WORDS = re.compile(r"בית\s+(?:ה)?משפט|בית\s+הדין|נט[\s-]?המשפט|הרשות\s+השופטת")
+
+
+def is_court_notification(sender: str, subject: str, body: str) -> bool:
+    """A נט המשפט / court notification email: from the court system, or naming a court and
+    carrying a court case number. These often have no attachment — the notice itself is
+    the news (new decision, hearing set, document filed)."""
+    from app.services.israeli_entities import extract_case_numbers
+
+    if _COURT_SENDER.search(sender or ""):
+        return True
+    text = f"{subject or ''}\n{(body or '')[:6000]}"
+    return bool(_COURT_WORDS.search(text) and extract_case_numbers(text))
 
 
 def _sha256(data: bytes) -> str:
@@ -68,18 +77,16 @@ class EmailIngestionService:
         email_from: str,
         email_subject: str,
         email_received_at: datetime,
+        allow_text: bool = False,
     ) -> Optional[Document]:
         """
         Run one attachment through the ingestion pipeline.
         Returns the created Document, or None if skipped.
         """
-        logger.info(
-            "email_ingestion: received '%s'  mime='%s'  size=%d bytes  from='%s'",
-            filename, content_type, len(file_bytes), email_from,
-        )
+        logger.info("email_ingestion: received attachment size=%d bytes", len(file_bytes))
 
         # 1. MIME / extension guard
-        if not _is_allowed(content_type, filename):
+        if not _is_allowed(content_type, filename, file_bytes, allow_text=allow_text):
             logger.warning(
                 "email_ingestion: SKIP — unsupported mime='%s' ext='%s' file='%s'",
                 content_type, os.path.splitext(filename)[-1], filename,
@@ -102,22 +109,26 @@ class EmailIngestionService:
 
         logger.info("email_ingestion: all checks passed — starting ingestion for '%s'", filename)
 
+        stored = None
         try:
-            # 4. Save file to storage
-            # save_file_bytes returns (url: str, absolute_path: Path)
-            folder = "inbox/email_inbound"
-            s3_url, file_path = await storage_service.save_file_bytes(
-                file_bytes, folder, filename
+            # 4. Malware scan + tenant-prefixed storage
+            import io
+
+            from app.services.malware_scan import scan_fileobj
+
+            await scan_fileobj(io.BytesIO(file_bytes))
+            stored = await storage_service.store_bytes(
+                file_bytes, organization_id=config.organization_id, filename=filename, category="email"
             )
-            logger.info("email_ingestion: saved to storage → url=%s  path=%s", s3_url, file_path)
+            logger.info("email_ingestion: stored attachment (%d bytes)", stored.size)
 
             # 5. Create Document placeholder in DB
             owner_id = config.user_id
             doc_in = DocumentCreate(
-                filename=filename,
-                s3_url=s3_url,
+                filename=filename[:255],
+                s3_url=storage_service.reference_for(stored.key),
                 case_id=None,
-                content="Processing text...",
+                content=None,
                 classification="Pending Analysis",
                 language=None,
                 page_count=0,
@@ -127,8 +138,11 @@ class EmailIngestionService:
                 doc_in,
                 uploaded_by_user_id=owner_id,
                 organization_id=config.organization_id,
+                storage_key=stored.key,
+                content_sha256=file_hash,
+                file_size_bytes=stored.size,
+                commit=False,
             )
-            logger.info("email_ingestion: document record created → id=%d", document.id)
 
             # 6. Stamp email provenance fields
             document.ingestion_method  = "email_inbound"
@@ -136,36 +150,19 @@ class EmailIngestionService:
             document.email_subject     = email_subject
             document.email_received_at = email_received_at
             document.organization_id   = config.organization_id
-            document.processing_status = DocumentProcessingStatus.PENDING
+            run_id = document_queue.prepare_run(document)
             db.add(document)
             await db.commit()
-            logger.info("email_ingestion: provenance stamped and committed for doc_id=%d", document.id)
+            logger.info("email_ingestion: document created doc_id=%d", document.id)
 
-            # 7. Queue background AI processing
-            try:
-                from app.workers.document_tasks import process_document_pipeline
-                process_document_pipeline.delay(
-                    document_id=document.id,
-                    file_path=str(file_path),
-                    user_id=owner_id,
-                    organization_id=config.organization_id,
-                )
-                logger.info("email_ingestion: Celery task queued for doc_id=%d", document.id)
-            except Exception as celery_err:
-                # Celery not available → fall back to in-process background task
-                logger.warning(
-                    "email_ingestion: Celery unavailable (%s) — falling back to background task",
-                    celery_err,
-                )
-                import asyncio
-                asyncio.create_task(
-                    document_processing_service.process_document_background(
-                        document_id=document.id,
-                        file_path=str(file_path),
-                        user_id=owner_id,
-                        organization_id=config.organization_id,
-                    )
-                )
+            # 7. Queue processing (the reaper requeues if the broker is briefly down)
+            document_queue.dispatch(
+                document.id,
+                file_ref=stored.key,
+                user_id=owner_id,
+                organization_id=config.organization_id,
+                run_id=run_id,
+            )
 
             # 8. Update config stats
             config.total_ingested  = (config.total_ingested or 0) + 1
@@ -182,12 +179,7 @@ class EmailIngestionService:
                     user_id=owner_id,
                     resource_type="document",
                     resource_id=str(document.id),
-                    metadata_json={
-                        "from": email_from,
-                        "subject": email_subject,
-                        "filename": filename,
-                        "file_hash": file_hash,
-                    },
+                    metadata_json={"file_hash": file_hash[:16]},
                 )
             except Exception as audit_err:
                 logger.warning("email_ingestion: audit log failed (non-fatal): %s", audit_err)
@@ -196,14 +188,13 @@ class EmailIngestionService:
             return document
 
         except Exception as exc:
-            logger.error(
-                "email_ingestion: ❌ EXCEPTION processing '%s': %s",
-                filename, exc, exc_info=True,
-            )
+            logger.error("email_ingestion: failed to ingest attachment: %s", type(exc).__name__, exc_info=True)
             try:
                 await db.rollback()
             except Exception:
                 pass
+            if stored is not None:
+                await storage_service.delete(stored.key)
             return None
 
 
@@ -213,11 +204,10 @@ email_ingestion_service = EmailIngestionService()
 
 async def _is_duplicate(db: AsyncSession, file_hash: str, org_id: Optional[int]) -> bool:
     """Return True if this exact file was already ingested for this org."""
-    stmt = select(Document).where(
+    stmt = select(Document.id).where(
         Document.ingestion_method == "email_inbound",
-        Document.email_subject    == f"__hash__{file_hash}",
-    )
-    if org_id:
-        stmt = stmt.where(Document.organization_id == org_id)
+        Document.content_sha256 == file_hash,
+        Document.organization_id == org_id,
+    ).limit(1)
     result = await db.execute(stmt)
-    return result.scalar_one_or_none() is not None
+    return result.first() is not None

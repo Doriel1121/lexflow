@@ -1,8 +1,8 @@
 import secrets
 import re
-from datetime import datetime
 from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, DateTime
 from app.db.base import Base
+from app.core.crypto import EncryptedString
 
 
 def _generate_slug(email_address: str) -> str:
@@ -35,7 +35,7 @@ class EmailConfig(Base):
     inbound_slug = Column(String(60), unique=True, nullable=True, index=True)
 
     # HMAC-SHA256 signing secret used to authenticate webhook POSTs
-    webhook_secret = Column(String(64), nullable=True)
+    webhook_secret = Column(EncryptedString, nullable=True)
 
     # Feature flags
     is_active = Column(Boolean, default=True)
@@ -50,7 +50,7 @@ class EmailConfig(Base):
     imap_server = Column(String, nullable=True)
     imap_port = Column(Integer, default=993)
     username = Column(String, nullable=True)
-    encrypted_password = Column(String, nullable=True)
+    encrypted_password = Column(EncryptedString, nullable=True)
     last_synced_at = Column(String, nullable=True)
 
     def __repr__(self):

@@ -4,6 +4,7 @@
  * Shows the source document via iframe (PDF) or OCR text fallback.
  */
 
+import { useTranslation } from "react-i18next";
 import { useState } from "react";
 
 interface Props {
@@ -21,6 +22,7 @@ export function PdfReviewPane({
   ocrText,
   filename,
 }: Props) {
+  const { t } = useTranslation();
   const [mode, setMode] = useState<"pdf" | "text">(
     documentUrl ? "pdf" : "text"
   );
@@ -41,10 +43,8 @@ export function PdfReviewPane({
             d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
           />
         </svg>
-        <p className="text-sm font-medium">No source document</p>
-        <p className="text-xs mt-1">
-          Attach a document to this workflow to enable review.
-        </p>
+        <p className="text-sm font-medium">{t("workflows.noSourceDocument")}</p>
+        <p className="text-xs mt-1">{t("workflows.noSourceDocumentHint")}</p>
       </div>
     );
   }
@@ -54,21 +54,23 @@ export function PdfReviewPane({
       {/* Toolbar */}
       <div className="flex items-center justify-between px-4 py-2 border-b border-slate-100 bg-slate-50 flex-shrink-0">
         <div className="flex items-center gap-2">
-          <span className="text-sm font-medium text-slate-700 truncate max-w-xs">
-            {filename || "Source Document"}
+          <span className="text-sm font-medium text-slate-700 truncate max-w-xs" dir="auto">
+            {filename || t("workflows.sourceDocument")}
           </span>
           {sourceDocumentId && (
-            <span className="text-xs text-slate-400">#{sourceDocumentId}</span>
+            <span className="text-xs text-slate-600">#{sourceDocumentId}</span>
           )}
         </div>
         <div className="flex items-center gap-1">
           {documentUrl && (
             <button
+              type="button"
+              aria-pressed={mode === "pdf"}
               onClick={() => setMode("pdf")}
               className={`px-2.5 py-1 rounded text-xs font-medium transition-colors ${
                 mode === "pdf"
                   ? "bg-blue-600 text-white"
-                  : "text-slate-500 hover:bg-slate-200"
+                  : "text-slate-600 hover:bg-slate-200"
               }`}
             >
               PDF
@@ -76,14 +78,16 @@ export function PdfReviewPane({
           )}
           {ocrText && (
             <button
+              type="button"
+              aria-pressed={mode === "text"}
               onClick={() => setMode("text")}
               className={`px-2.5 py-1 rounded text-xs font-medium transition-colors ${
                 mode === "text"
                   ? "bg-blue-600 text-white"
-                  : "text-slate-500 hover:bg-slate-200"
+                  : "text-slate-600 hover:bg-slate-200"
               }`}
             >
-              Text
+              {t("workflows.text")}
             </button>
           )}
           {documentUrl && (
@@ -91,10 +95,11 @@ export function PdfReviewPane({
               href={documentUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="ml-1 px-2 py-1 rounded text-xs text-slate-500 hover:bg-slate-200 transition-colors"
-              title="Open in new tab"
+              className="ms-1 px-2 py-1 rounded text-xs text-slate-600 hover:bg-slate-200 transition-colors"
+              title={t("workflows.openInNewTab")}
+              aria-label={t("workflows.openInNewTab")}
             >
-              ↗
+              <span aria-hidden="true">↗</span>
             </a>
           )}
         </div>
@@ -107,18 +112,16 @@ export function PdfReviewPane({
             id="source-document-iframe"
             src={documentUrl}
             className="w-full h-full border-0"
-            title={filename || "Source Document"}
+            title={filename || t("workflows.sourceDocument")}
           />
         ) : (
           <div className="h-full overflow-y-auto p-4">
             {ocrText ? (
-              <pre className="whitespace-pre-wrap text-sm text-slate-700 font-mono leading-relaxed">
+              <pre className="whitespace-pre-wrap text-sm text-slate-700 font-mono leading-relaxed" dir="auto">
                 {ocrText}
               </pre>
             ) : (
-              <p className="text-sm text-slate-400 italic">
-                OCR text not available for this document.
-              </p>
+              <p className="text-sm text-slate-600 italic">{t("documentViewer.ocrNotAvailable")}</p>
             )}
           </div>
         )}

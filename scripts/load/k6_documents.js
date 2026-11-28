@@ -25,7 +25,7 @@ export function setup() {
     throw new Error("Set TEST_EMAIL and TEST_PASSWORD environment variables.");
   }
 
-  const response = http.post(`${BASE_URL}/token`, {
+  const response = http.post(`${BASE_URL}/v1/auth/login`, {
     username: EMAIL,
     password: PASSWORD,
   });

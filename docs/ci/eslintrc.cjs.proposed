@@ -1,0 +1,30 @@
+/* ESLint 8 (legacy config) for the LexFlow frontend. Install as frontend/.eslintrc.cjs */
+module.exports = {
+  root: true,
+  env: { browser: true, es2020: true, node: true },
+  parser: "@typescript-eslint/parser",
+  parserOptions: { ecmaVersion: "latest", sourceType: "module", ecmaFeatures: { jsx: true } },
+  plugins: ["@typescript-eslint", "react-hooks", "react-refresh"],
+  extends: [
+    "eslint:recommended",
+    "plugin:@typescript-eslint/recommended",
+    "plugin:react-hooks/recommended",
+  ],
+  ignorePatterns: ["dist", "node_modules", "coverage", "*.config.js", "postcss.config.js", "tailwind.config.js"],
+  rules: {
+    "react-refresh/only-export-components": ["warn", { allowConstantExport: true }],
+    // Legacy code uses `any` widely; tracked as warnings rather than errors.
+    "@typescript-eslint/no-explicit-any": "warn",
+    "@typescript-eslint/no-unused-vars": [
+      "error",
+      { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" },
+    ],
+    "no-console": ["warn", { allow: ["warn", "error", "debug"] }],
+  },
+  overrides: [
+    {
+      files: ["src/test/**/*.{ts,tsx}", "**/*.test.{ts,tsx}"],
+      rules: { "@typescript-eslint/no-explicit-any": "off" },
+    },
+  ],
+};

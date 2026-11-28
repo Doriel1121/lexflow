@@ -1,124 +1,66 @@
 #!/usr/bin/env python3
+"""Run Alembic migrations safely as a release step.
+
+* Never drops data. If the database has tables but no Alembic tracking, the
+  script refuses to continue and asks an operator to reconcile (e.g. stamp the
+  correct revision after verifying the schema) instead of guessing.
+* Holds a Postgres advisory lock for the duration, so concurrent deploys or
+  replicas can never run migrations at the same time.
 """
-Migration helper script that handles transition from old migration chain to new baseline.
-Supports three scenarios:
-1. Fresh database: runs baseline migration normally
-2. Existing database with old migrations: stamps with baseline (skips re-creating tables)
-3. Existing database with only baseline: runs upgrade normally
-"""
-import os
 import subprocess
 import sys
 from pathlib import Path
 
-# Add backend to path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from sqlalchemy import text, inspect, create_engine
-from app.core.config import settings
+from sqlalchemy import create_engine, inspect, text  # noqa: E402
+
+from app.core.config import settings  # noqa: E402
+
+MIGRATION_LOCK_ID = 74_110_001  # arbitrary bigint for pg_advisory_lock
 
 
 def get_sync_url(async_url: str) -> str:
-    """Convert asyncpg URL to standard psycopg2 URL."""
     return async_url.replace("postgresql+asyncpg://", "postgresql://")
 
 
-def drop_all_tables(sync_url: str) -> bool:
-    """Drop all tables from the database."""
+def main() -> int:
+    if not settings.DATABASE_URL:
+        print("ERROR: DATABASE_URL is not set")
+        return 1
+
+    engine = create_engine(get_sync_url(settings.DATABASE_URL), pool_pre_ping=True)
     try:
-        engine = create_engine(sync_url)
-        with engine.begin() as conn:
-            # Drop all tables
-            inspector = inspect(engine)
-            for table_name in reversed(inspector.get_table_names()):
-                print(f"  Dropping table: {table_name}...")
-                conn.execute(text(f"DROP TABLE IF EXISTS {table_name} CASCADE"))
-            conn.commit()
-        engine.dispose()
-        return True
-    except Exception as e:
-        print(f"ERROR dropping tables: {e}")
-        return False
-
-
-def check_migration_state():
-    """Check current database state and determine action needed."""
-    engine = None
-    db_url = settings.DATABASE_URL
-    if not db_url:
-        print("ERROR: DATABASE_URL not set in environment or config")
-        print("Set DATABASE_URL or use RENDER_INTERNAL_DATABASE_URL/RENDER_EXTERNAL_DATABASE_URL")
-        return False
-
-    sync_url = get_sync_url(db_url)
-    
-    try:
-        engine = create_engine(sync_url)
         with engine.connect() as conn:
-            inspector = inspect(engine)
-            table_names = inspector.get_table_names()
-            
-            # Check if alembic_version table exists
-            if "alembic_version" not in table_names:
-                if table_names:
-                    # Schema exists but no migration tracking - tables from old migrations
-                    print("✓ Detected existing schema from old migrations")
-                    print("  Dropping all tables for clean rebuild...")
-                    if not drop_all_tables(sync_url):
-                        return False
-                    print("✓ Tables dropped, baseline migration will create fresh schema")
-                    return True
-                else:
-                    # Fresh database
-                    print("✓ Fresh database detected")
-                    return True
-            
-            # Alembic table exists: if it has *any* revision recorded, treat it as a
-            # managed database and let Alembic handle upgrades. Dropping tables here
-            # is too destructive and breaks normal multi-revision chains.
-            result = conn.execute(text("SELECT version_num FROM alembic_version"))
-            versions = [row[0] for row in result.fetchall()]
+            print("Acquiring migration lock...")
+            conn.execute(text("SELECT pg_advisory_lock(:id)"), {"id": MIGRATION_LOCK_ID})
+            try:
+                tables = inspect(conn).get_table_names()
+                if tables and "alembic_version" not in tables:
+                    print(
+                        "ERROR: the database has tables but no alembic_version table.\n"
+                        "Refusing to migrate automatically. Verify the schema, then run\n"
+                        "  alembic stamp <revision>\n"
+                        "for the revision that matches it, and re-run this script."
+                    )
+                    return 2
+                conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+                conn.commit()
 
-            if versions:
-                print(f"✓ Alembic version detected: {versions}")
-            else:
-                # Empty alembic_version: schema exists but migration tracking is missing.
-                # Do NOT drop tables automatically; allow operators to decide how to reconcile.
-                print("⚠ alembic_version table is empty; skipping destructive auto-rebuild.")
-
-            return True
-            
-    except Exception as e:
-        print(f"⚠ Migration check warning (non-fatal): {e}")
-        # Continue anyway - let alembic handle it
-        return True
+                print("Running alembic upgrade head...")
+                result = subprocess.run(["alembic", "upgrade", "head"], cwd=Path(__file__).parent.parent)
+                if result.returncode != 0:
+                    print("ERROR: migration failed")
+                    return result.returncode
+            finally:
+                conn.execute(text("SELECT pg_advisory_unlock(:id)"), {"id": MIGRATION_LOCK_ID})
+                conn.commit()
     finally:
-        if engine:
-            engine.dispose()
+        engine.dispose()
 
-
-def run_migration():
-    """Run alembic upgrade."""
-    print("Running alembic upgrade head...")
-    result = subprocess.run(
-        ["alembic", "upgrade", "head"],
-        cwd=Path(__file__).parent.parent
-    )
-    return result.returncode == 0
+    print("Migration completed successfully")
+    return 0
 
 
 if __name__ == "__main__":
-    print("=" * 60)
-    print("LexFlow Database Migration Helper")
-    print("=" * 60)
-    
-    if not check_migration_state():
-        print("ERROR: Failed to check migration state")
-        sys.exit(1)
-    
-    if not run_migration():
-        print("ERROR: Migration failed")
-        sys.exit(1)
-    
-    print("✓ Migration completed successfully")
-    sys.exit(0)
+    sys.exit(main())

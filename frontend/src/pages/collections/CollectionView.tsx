@@ -13,10 +13,21 @@ import {
   Scale,
   Tag as TagIcon,
 } from "lucide-react";
-import { format } from "date-fns";
+import { formatDateIL } from "../../lib/datetime";
+
+// API category value → key under `collections.categories.*`
+const CATEGORY_LABEL_KEYS: Record<string, string> = {
+  client_id: "clientId",
+  person: "person",
+  project: "project",
+  organization: "organization",
+  case_type: "caseType",
+  document_type: "documentType",
+  ai_tag: "aiTag",
+};
 
 export function CollectionView() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { id } = useParams<{ id: string }>();
   const [tag, setTag] = useState<Tag | null>(null);
   const [documents, setDocuments] = useState<Document[]>([]);
@@ -62,30 +73,38 @@ export function CollectionView() {
   const getCategoryIcon = (category?: string) => {
     switch (category) {
       case "client_id":
-        return <Hash className="h-4 w-4 mr-2" />;
+        return <Hash className="h-4 w-4 me-2" />;
       case "project":
-        return <FolderGit2 className="h-4 w-4 mr-2" />;
+        return <FolderGit2 className="h-4 w-4 me-2" />;
       case "organization":
-        return <Building2 className="h-4 w-4 mr-2" />;
+        return <Building2 className="h-4 w-4 me-2" />;
       case "case_type":
-        return <Scale className="h-4 w-4 mr-2" />;
+        return <Scale className="h-4 w-4 me-2" />;
       case "document_type":
-        return <FileText className="h-4 w-4 mr-2" />;
+        return <FileText className="h-4 w-4 me-2" />;
       default:
-        return <TagIcon className="h-4 w-4 mr-2" />;
+        return <TagIcon className="h-4 w-4 me-2" />;
     }
+  };
+
+  const categoryLabel = (category?: string) => {
+    if (!category) return t("collections.categories.general");
+    const labelKey = CATEGORY_LABEL_KEYS[category];
+    if (labelKey) return t(`collections.categories.${labelKey}`);
+    // Unknown category from the API: show the raw value, humanized.
+    return category.charAt(0).toUpperCase() + category.slice(1).replace(/_/g, " ");
   };
 
   if (loading)
     return (
-      <div className="p-8 text-center text-muted-foreground animate-pulse">
-        Loading collection...
+      <div className="p-8 text-center text-muted-foreground animate-pulse" role="status">
+        {t("collections.loadingCollection")}
       </div>
     );
   if (!tag)
     return (
-      <div className="p-8 text-center text-red-500 bg-red-50 rounded-lg">
-        Collection not found
+      <div className="p-8 text-center text-red-500 bg-red-50 rounded-lg" role="alert">
+        {t("collections.notFound")}
       </div>
     );
 
@@ -97,8 +116,8 @@ export function CollectionView() {
           to="/collections"
           className="inline-flex items-center text-sm font-medium text-muted-foreground hover:text-primary transition-colors"
         >
-          <ChevronLeft className="h-4 w-4 mr-1" />
-          Back to Smart Collections
+          <ChevronLeft className="h-4 w-4 me-1 rtl:rotate-180" aria-hidden="true" />
+          {t("collections.backToCollections")}
         </Link>
         <div className="flex items-center justify-between mt-2">
           <div className="flex items-center gap-3">
@@ -115,15 +134,11 @@ export function CollectionView() {
             className={`text-xs font-semibold px-3 py-1 rounded-full border flex items-center ${getCategoryTheme(tag.category)}`}
           >
             {getCategoryIcon(tag.category)}
-            {tag.category
-              ? tag.category.charAt(0).toUpperCase() +
-                tag.category.slice(1).replace("_", " ")
-              : "General"}
+            {categoryLabel(tag.category)}
           </span>
         </div>
         <p className="text-muted-foreground">
-          Showing all documents the AI automatically categorized under this
-          collection.
+          {t("collections.viewDescription")}
         </p>
       </div>
 
@@ -154,11 +169,11 @@ export function CollectionView() {
               </div>
               <div className="mt-auto flex items-center justify-between text-xs text-muted-foreground pt-3 border-t border-border/50">
                 <span className="flex items-center">
-                  <Calendar className="h-3.5 w-3.5 mr-1" />
-                  {format(new Date(doc.created_at), "MMM d, yyyy")}
+                  <Calendar className="h-3.5 w-3.5 me-1" aria-hidden="true" />
+                  {formatDateIL(doc.created_at, i18n.language)}
                 </span>
                 <span className="bg-muted px-2 py-0.5 rounded-md text-foreground">
-                  View Source
+                  {t("collections.viewSource")}
                 </span>
               </div>
             </Link>

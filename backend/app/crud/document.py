@@ -31,10 +31,24 @@ class CRUDDocument:
         )
         return list(result.scalars().all())
 
-    async def create(self, db: AsyncSession, document_in: DocumentCreate, uploaded_by_user_id: int, organization_id: Optional[int] = None) -> DBDocument:
+    async def create(
+        self,
+        db: AsyncSession,
+        document_in: DocumentCreate,
+        uploaded_by_user_id: int,
+        organization_id: Optional[int] = None,
+        *,
+        storage_key: Optional[str] = None,
+        content_sha256: Optional[str] = None,
+        file_size_bytes: Optional[int] = None,
+        commit: bool = True,
+    ) -> DBDocument:
         db_document = DBDocument(
             filename=document_in.filename,
             s3_url=str(document_in.s3_url),
+            storage_key=storage_key,
+            content_sha256=content_sha256,
+            file_size_bytes=file_size_bytes,
             case_id=document_in.case_id,
             uploaded_by_user_id=uploaded_by_user_id,
             organization_id=organization_id,
@@ -44,8 +58,11 @@ class CRUDDocument:
             page_count=document_in.page_count,
         )
         db.add(db_document)
-        await db.commit()
-        await db.refresh(db_document)
+        if commit:
+            await db.commit()
+            await db.refresh(db_document)
+        else:
+            await db.flush()
         return db_document
 
     async def update(self, db: AsyncSession, document_id: int, document_in: DocumentUpdate) -> Optional[DBDocument]:
@@ -53,9 +70,8 @@ class CRUDDocument:
         if not db_document:
             return None
         
-        update_data = document_in.model_dump(exclude_unset=True)
-        if "s3_url" in update_data:
-            update_data["s3_url"] = str(update_data["s3_url"])
+        # Storage location and ownership are server-controlled.
+        update_data = document_in.model_dump(exclude_unset=True, exclude={"s3_url", "storage_key"})
 
         for field, value in update_data.items():
             setattr(db_document, field, value)
