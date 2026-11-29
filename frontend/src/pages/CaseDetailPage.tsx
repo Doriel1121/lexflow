@@ -32,6 +32,7 @@ import { useConfirm } from "../context/ConfirmContext";
 import { useDocumentWebSocket } from "../hooks/useDocumentWebSocket";
 import { useDocumentUploads } from "../hooks/useDocumentUploads";
 import { useDialogA11y } from "../hooks/useDialogA11y";
+import { usePermissions } from "../hooks/usePermissions";
 import { UploadProgressList } from "../components/documents/UploadProgressList";
 import { UPLOAD_ACCEPT_ATTR } from "../services/documents";
 import { confirmDeadline, dismissDeadline, isDismissedDeadline, isSuggestedDeadline } from "../services/deadlines";
@@ -75,6 +76,7 @@ const CaseDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { t, i18n } = useTranslation();
+  const { canWrite, canAssignCases } = usePermissions();
   const lang = i18n.language;
   const { showSnackbar } = useSnackbar();
   const { confirm } = useConfirm();
@@ -547,13 +549,17 @@ const CaseDetailPage: React.FC = () => {
             <div>
               <dt className="text-slate-500 font-medium">{t("caseDetail.assignedTo")}</dt>
               <dd className="mt-0.5">
-                <button
-                  type="button"
-                  onClick={openAssignLawyerModal}
-                  className="font-semibold text-slate-800 hover:text-primary-800 transition-colors text-start underline-offset-2 hover:underline"
-                >
-                  {caseData.assigned_lawyer_name || t("casesPage.unassigned")}
-                </button>
+                {canAssignCases ? (
+                  <button
+                    type="button"
+                    onClick={openAssignLawyerModal}
+                    className="font-semibold text-slate-800 hover:text-primary-800 transition-colors text-start underline-offset-2 hover:underline"
+                  >
+                    {caseData.assigned_lawyer_name || t("casesPage.unassigned")}
+                  </button>
+                ) : (
+                  <span className="font-semibold text-slate-800">{caseData.assigned_lawyer_name || t("casesPage.unassigned")}</span>
+                )}
               </dd>
             </div>
             <div>
@@ -656,6 +662,7 @@ const CaseDetailPage: React.FC = () => {
             <h2 id="case-docs-title" className="text-xl font-semibold text-slate-800">
               {t("caseDetail.documents")}
             </h2>
+            {canWrite && (
             <label
               htmlFor="case-upload-input"
               className="flex items-center gap-2 px-3 py-1.5 bg-primary text-primary-foreground rounded-xl text-sm font-medium hover:bg-primary/90 transition-colors cursor-pointer focus-within:ring-2 focus-within:ring-offset-2 focus-within:ring-primary"
@@ -671,6 +678,7 @@ const CaseDetailPage: React.FC = () => {
                 accept={UPLOAD_ACCEPT_ATTR}
               />
             </label>
+            )}
           </div>
           {uploadItems.length > 0 && (
             <div className="mb-4">
@@ -738,15 +746,17 @@ const CaseDetailPage: React.FC = () => {
                 {pendingDeadlines.length}
               </span>
             </h2>
-            <button
-              type="button"
-              onClick={openNewDeadline}
-              aria-label={t("caseDetail.addNewDeadline")}
-              title={t("caseDetail.addNewDeadline")}
-              className="p-1.5 bg-primary/10 text-primary rounded-lg hover:bg-primary/20 transition-colors"
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-            </button>
+            {canWrite && (
+              <button
+                type="button"
+                onClick={openNewDeadline}
+                aria-label={t("caseDetail.addNewDeadline")}
+                title={t("caseDetail.addNewDeadline")}
+                className="p-1.5 bg-primary/10 text-primary rounded-lg hover:bg-primary/20 transition-colors"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
           </div>
           {suggestedCount > 0 && (
             <p className="mb-3 flex items-center gap-2 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-xs font-medium text-violet-900">
@@ -778,7 +788,7 @@ const CaseDetailPage: React.FC = () => {
                             {getDeadlineIcon(deadline.deadline_type)}
                             {deadlineTypeLabel(deadline.deadline_type)}
                           </span>
-                          {!suggested && (
+                          {!suggested && canWrite && (
                             <div className="flex items-center gap-1 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100 transition-opacity">
                               <button
                                 type="button"
@@ -838,7 +848,7 @@ const CaseDetailPage: React.FC = () => {
                             </span>
                           )}
                         </div>
-                        {suggested && (
+                        {suggested && canWrite && (
                           <div className="mt-3 flex gap-2">
                             <button
                               type="button"
@@ -921,14 +931,16 @@ const CaseDetailPage: React.FC = () => {
             <h2 id="case-notes-title" className="text-xl font-semibold text-slate-800">
               {t("caseDetail.notes")}
             </h2>
-            <button
-              type="button"
-              onClick={() => setShowNoteModal(true)}
-              className="flex items-center gap-2 px-3 py-1.5 bg-slate-100 text-slate-700 rounded-lg text-sm font-medium hover:bg-slate-200 transition-colors"
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              {t("common.add")}
-            </button>
+            {canWrite && (
+              <button
+                type="button"
+                onClick={() => setShowNoteModal(true)}
+                className="flex items-center gap-2 px-3 py-1.5 bg-slate-100 text-slate-700 rounded-lg text-sm font-medium hover:bg-slate-200 transition-colors"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                {t("common.add")}
+              </button>
+            )}
           </div>
           {caseData.notes && caseData.notes.length > 0 ? (
             <ul className="space-y-3 max-h-[500px] overflow-y-auto pe-2">

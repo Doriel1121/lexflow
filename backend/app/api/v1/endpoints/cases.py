@@ -6,6 +6,7 @@ from sqlalchemy import select, func, String
 from sqlalchemy.orm import selectinload
 
 from app.core.dependencies import get_db, get_current_org, apply_user_org_filter, RoleChecker, verify_resource_access
+from app.core.search_text import contains_pattern
 
 from app.schemas.case import CaseCreate, CaseUpdate, Case as CaseSchema, CaseListItem, CaseNoteCreate, CaseNote, CaseNoteUpdate
 from app.crud.case import case_crud
@@ -102,6 +103,7 @@ async def create_case(
         "deadlines": []
     }
 
+
 @router.get("/", response_model=List[CaseListItem])
 async def read_cases(
     db: AsyncSession = Depends(get_db),
@@ -115,12 +117,33 @@ async def read_cases(
     """
     Retrieve lightweight case rows for list views.
     """
-    from app.db.models.client import Client as DBClient
-    from app.db.models.document import Document as DBDocument
-
     user_id = current_user.id
     user_role = current_user.role.value if current_user.role else None
     safe_limit = max(1, min(limit, 100))
+
+    query = case_list_query()
+
+    if search and search.strip():
+        pattern = contains_pattern(search.strip())
+        query = query.where(
+            DBCase.title.ilike(pattern, escape="\\")
+            | DBCase.description.ilike(pattern, escape="\\")
+            | DBCase.id.cast(String).ilike(pattern, escape="\\")
+        )
+
+    if status_filter and status_filter.lower() != "all":
+        query = query.where(DBCase.status == status_filter.upper())
+
+    query = apply_user_org_filter(query, DBCase, user_id, org_id, user_role)
+    query = query.order_by(DBCase.created_at.desc(), DBCase.id.desc()).offset(skip).limit(safe_limit)
+    return case_list_rows(await db.execute(query))
+
+
+def case_list_query():
+    """A case with what list views show (client name, document and note counts) in one
+    query — no relationships to load later. Shared by the cases list and global search."""
+    from app.db.models.client import Client as DBClient
+    from app.db.models.document import Document as DBDocument
 
     documents_count = (
         select(func.count(DBDocument.id))
@@ -134,28 +157,15 @@ async def read_cases(
         .correlate(DBCase)
         .scalar_subquery()
     )
-
-    query = (
+    return (
         select(DBCase, DBClient.name.label("client_name"), documents_count.label("documents_count"), notes_count.label("notes_count"))
         .outerjoin(DBClient, DBClient.id == DBCase.client_id)
         .options(selectinload(DBCase.assigned_lawyer))
     )
 
-    if search and search.strip():
-        pattern = f"%{search.strip()}%"
-        query = query.where(
-            DBCase.title.ilike(pattern)
-            | DBCase.description.ilike(pattern)
-            | DBCase.id.cast(String).ilike(pattern)
-        )
 
-    if status_filter and status_filter.lower() != "all":
-        query = query.where(DBCase.status == status_filter.upper())
-
-    query = apply_user_org_filter(query, DBCase, user_id, org_id, user_role)
-    query = query.order_by(DBCase.created_at.desc(), DBCase.id.desc()).offset(skip).limit(safe_limit)
-    result = await db.execute(query)
-
+def case_list_rows(result) -> list[dict]:
+    """Rows of case_list_query() as CaseListItem dicts."""
     return [{
         "id": c.id,
         "title": c.title,

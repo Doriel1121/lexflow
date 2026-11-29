@@ -1,12 +1,12 @@
 from typing import List
 from pydantic import BaseModel
 from .document import Document
-from .case import Case
+from .case import CaseListItem
 from .client import Client
 
 class GlobalSearchResult(BaseModel):
     documents: List[Document] = []
-    cases: List[Case] = []
+    cases: List[CaseListItem] = []
     clients: List[Client] = []
     
     @property

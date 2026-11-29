@@ -8,6 +8,7 @@ import { AiHealthWidget } from '../../components/dashboard/AiHealthWidget';
 import { RecentDocs } from '../../components/dashboard/RecentDocs';
 import { AttentionToday } from '../../components/dashboard/AttentionToday';
 import { useAuth } from '../../context/AuthContext';
+import { usePermissions } from '../../hooks/usePermissions';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Briefcase, FileText, Mail, Search, ArrowRight, Zap } from 'lucide-react';
@@ -27,13 +28,15 @@ export default function Dashboard() {
 
   const isOrgAdmin = user?.role === 'org_admin' || user?.role === 'admin';
 
+  const { canWrite } = usePermissions();
+  // Creating a case and uploading are for people who may write; a viewer gets the rest.
   const quickActions = [
     { id: 'new-case', icon: Briefcase, labelKey: 'dashboard.actions.newCase', descKey: 'dashboard.actions.newCaseDesc', path: '/cases?newCase=true', color: 'text-blue-600 bg-blue-50' },
     { id: 'upload-document', icon: FileText, labelKey: 'dashboard.actions.uploadDocument', descKey: 'dashboard.actions.uploadDocumentDesc', path: '/documents', color: 'text-emerald-600 bg-emerald-50' },
     { id: 'email-intake', icon: Mail, labelKey: 'dashboard.actions.emailIntake', descKey: 'dashboard.actions.emailIntakeDesc', path: '/email', color: 'text-amber-600 bg-amber-50' },
     { id: 'search', icon: Search, labelKey: 'dashboard.actions.search', descKey: 'dashboard.actions.searchDesc', path: '/search', color: 'text-purple-600 bg-purple-50' },
     { id: 'ai-document-search', icon: Zap, labelKey: 'dashboard.actions.aiDocumentSearch', descKey: 'dashboard.actions.aiDocumentSearchDesc', path: '/documents', color: 'text-violet-600 bg-violet-50' },
-  ];
+  ].filter((action) => canWrite || !['new-case', 'upload-document'].includes(action.id));
 
   return (
     <div className="space-y-6">

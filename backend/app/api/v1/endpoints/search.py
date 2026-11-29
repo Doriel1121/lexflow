@@ -9,6 +9,8 @@ from app.db.models.document import Document as DBDocument
 from app.db.models.case import Case as DBCase
 from app.db.models.client import Client as DBClient
 from app.schemas.search import GlobalSearchResult
+from app.api.v1.endpoints.cases import case_list_query, case_list_rows
+from app.core.search_text import contains_pattern
 
 router = APIRouter()
 
@@ -31,17 +33,18 @@ async def global_search(
         selectinload(DBDocument.tags),
         selectinload(DBDocument.summary),
         selectinload(DBDocument.document_metadata)
-    ).filter(DBDocument.filename.ilike(f"%{query}%"))
+    ).filter(DBDocument.filename.ilike(contains_pattern(query), escape="\\"))
     doc_query = apply_user_org_filter(doc_query, DBDocument, user_id, user_org_id, user_role)
     doc_query = doc_query.limit(limit_per_type)
     
-    # 2. Search Cases (by title)
-    case_query = select(DBCase).filter(DBCase.title.ilike(f"%{query}%"))
+    # 2. Search Cases (by title) — the light list row, with everything it shows loaded in
+    # the same query (the full case's notes/documents/deadlines are never loaded here).
+    case_query = case_list_query().filter(DBCase.title.ilike(contains_pattern(query), escape="\\"))
     case_query = apply_user_org_filter(case_query, DBCase, user_id, user_org_id, user_role)
-    case_query = case_query.limit(limit_per_type)
+    case_query = case_query.order_by(DBCase.updated_at.desc()).limit(limit_per_type)
     
     # 3. Search Clients (by name)
-    client_query = select(DBClient).filter(DBClient.name.ilike(f"%{query}%"))
+    client_query = select(DBClient).filter(DBClient.name.ilike(contains_pattern(query), escape="\\"))
     # Clients are always organization-scoped (no admin bypass).
     if user_org_id is None:
         return GlobalSearchResult()
@@ -55,6 +58,6 @@ async def global_search(
 
     return GlobalSearchResult(
         documents=list(doc_results.scalars().all()),
-        cases=list(case_results.scalars().all()),
+        cases=case_list_rows(case_results),
         clients=list(client_results.scalars().all())
     )

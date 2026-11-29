@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Plus, ShieldAlert, ShieldCheck, Building2, Phone, Mail } from 'lucide-react';
+import { Plus, ShieldAlert, ShieldCheck, Building2, Phone, Mail, Lock, AlertCircle } from 'lucide-react';
 import { formatDate } from '../../lib/formatters';
 import { useTranslation } from 'react-i18next';
 import { clientsService, Client } from '../../services/clients';
@@ -12,6 +12,8 @@ export const ClientsPage: React.FC = () => {
   const [page, setPage] = useState(0);
   const [hasMore, setHasMore] = useState(true);
   const [fetchingMore, setFetchingMore] = useState(false);
+  // A refused or failed load must not look like a firm with no clients.
+  const [loadState, setLoadState] = useState<'ok' | 'denied' | 'failed'>('ok');
   const listLimit = 50;
   const observerTarget = React.useRef<HTMLDivElement>(null);
 
@@ -51,8 +53,11 @@ export const ClientsPage: React.FC = () => {
       setClients((prev) => targetPage === 0 ? data : [...prev, ...data]);
       setHasMore(data.length === listLimit);
       setPage(targetPage);
+      setLoadState('ok');
     } catch (error) {
-      console.error('Failed to fetch clients:', error);
+      const status = (error as { response?: { status?: number } })?.response?.status;
+      if (targetPage === 0) setLoadState(status === 403 ? 'denied' : 'failed');
+      setHasMore(false);
     } finally {
       setLoading(false);
       setFetchingMore(false);
@@ -63,6 +68,16 @@ export const ClientsPage: React.FC = () => {
     return (
       <div className="flex justify-center items-center h-64">
         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+      </div>
+    );
+  }
+
+  if (loadState === 'denied') {
+    return (
+      <div className="max-w-xl mx-auto py-16 text-center">
+        <Lock className="h-10 w-10 mx-auto mb-4 text-slate-400" aria-hidden="true" />
+        <h1 className="text-2xl font-serif font-bold text-slate-800">{t('clients.noAccess')}</h1>
+        <p className="mt-2 text-sm text-slate-600">{t('clients.noAccessDesc')}</p>
       </div>
     );
   }
@@ -84,7 +99,19 @@ export const ClientsPage: React.FC = () => {
       </div>
 
       <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden flex-1 min-h-0 flex flex-col">
-        {clients.length === 0 ? (
+        {loadState === 'failed' ? (
+          <div className="p-12 text-center" role="alert">
+            <AlertCircle className="h-10 w-10 mx-auto mb-3 text-red-400" aria-hidden="true" />
+            <p className="font-semibold text-slate-800">{t('clients.loadFailed')}</p>
+            <button
+              type="button"
+              onClick={() => fetchClients(0)}
+              className="mt-4 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50"
+            >
+              {t('clients.tryAgain')}
+            </button>
+          </div>
+        ) : clients.length === 0 ? (
           <div className="p-12 text-center text-slate-500">
             <Building2 className="h-12 w-12 mx-auto mb-4 text-slate-300 opacity-50" />
             <h3 className="font-semibold text-slate-800 mb-1">{t('clients.noClients')}</h3>
@@ -109,9 +136,9 @@ export const ClientsPage: React.FC = () => {
                       {client.address && <div className="text-xs text-slate-500 mt-0.5 truncate max-w-[200px]">{client.address}</div>}
                     </td>
                     <td className="px-6 py-4">
-                      {client.contact_person ? (
+                      {client.contact_person || client.contact_email || client.phone_number ? (
                         <div className="space-y-1">
-                          <div className="text-slate-800">{client.contact_person}</div>
+                          {client.contact_person && <div className="text-slate-800">{client.contact_person}</div>}
                           {client.contact_email && (
                             <div className="flex items-center gap-1.5 text-xs text-slate-500">
                               <Mail className="h-3 w-3" /> {client.contact_email}

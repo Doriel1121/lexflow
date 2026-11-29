@@ -29,6 +29,7 @@ import { useConfirm } from "../../context/ConfirmContext";
 import { useDocumentWebSocket } from "../../hooks/useDocumentWebSocket";
 import { useDocumentUploads } from "../../hooks/useDocumentUploads";
 import { useDialogA11y } from "../../hooks/useDialogA11y";
+import { usePermissions } from "../../hooks/usePermissions";
 import { UploadProgressList } from "./UploadProgressList";
 import { downloadDocument, UPLOAD_ACCEPT_ATTR } from "../../services/documents";
 import { getApiErrorMessage } from "../../lib/apiError";
@@ -140,6 +141,7 @@ export function DocumentList() {
       .catch(() => setCaseTitles({}));
   }, []);
   const { t } = useTranslation();
+  const { canWrite } = usePermissions();
   const { showSnackbar } = useSnackbar();
   const { confirm } = useConfirm();
   const initialDocumentListCache = getFreshDocumentListCache("list:0:");
@@ -703,6 +705,7 @@ export function DocumentList() {
                 </span>
               )}
             </button>
+            {canWrite && (
             <label
               htmlFor="document-upload-input"
               className="bg-primary text-white px-4 py-2.5 rounded-lg text-sm font-semibold hover:bg-primary-800 transition-all shadow-sm cursor-pointer focus-within:ring-2 focus-within:ring-offset-2 focus-within:ring-primary-500"
@@ -719,9 +722,11 @@ export function DocumentList() {
                 onChange={handleFileInputChange}
               />
             </label>
+            )}
           </div>
         </div>
 
+        {canWrite && (
         <label
           htmlFor="document-upload-input"
           onDragOver={(e) => {
@@ -746,6 +751,7 @@ export function DocumentList() {
             </div>
           </div>
         </label>
+        )}
 
         {uploadItems.length > 0 && (
           <div className="mx-4 mt-3">
@@ -1187,6 +1193,7 @@ export function DocumentList() {
                   <hr className="my-1 border-neutral-100" />
                 </>
               )}
+            {canWrite && (
             <button
               className="w-full text-start px-4 py-2.5 text-sm text-error hover:bg-error-light flex items-center gap-3 disabled:opacity-50 transition-colors"
               onClick={(e) => handleDeleteDocument(openDropdownId, e)}
@@ -1197,6 +1204,7 @@ export function DocumentList() {
                 ? t("common.loading")
                 : t("common.delete")}
             </button>
+            )}
           </div>
         </div>
       )}

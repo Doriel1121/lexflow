@@ -27,6 +27,7 @@ import api from "../../services/api";
 import { EntityVerification } from "../../components/cases/EntityVerification";
 import { useSnackbar } from "../../context/SnackbarContext";
 import { useConfirm } from "../../context/ConfirmContext";
+import { usePermissions } from "../../hooks/usePermissions";
 import { Modal } from "../../components/ui/Modal";
 
 import { Case } from "../../types";
@@ -45,6 +46,7 @@ export default function Cases() {
   const { t } = useTranslation();
   const { showSnackbar } = useSnackbar();
   const { confirm } = useConfirm();
+  const { canWrite, canAssignCases, canAccessClients } = usePermissions();
   const [cases, setCases] = useState<Case[]>([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(0);
@@ -53,8 +55,9 @@ export default function Cases() {
   const listLimit = 50;
   const observerTarget = React.useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
+  // ?newCase=true (header / dashboard) opens the form — only for people who may create.
   const [showCreateModal, setShowCreateModal] = useState(
-    searchParams.get("newCase") === "true",
+    canWrite && searchParams.get("newCase") === "true",
   );
   const [creating, setCreating] = useState(false);
   const [formData, setFormData] = useState({
@@ -83,8 +86,9 @@ export default function Cases() {
   const createTitleRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    fetchClients();
+    if (canAccessClients) fetchClients(); // the API refuses the client list to other roles
     fetchTeamMembers();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Start typing in the title field. Runs after the Modal's own effect (child
@@ -116,10 +120,10 @@ export default function Cases() {
   }, [hasMore, loading, fetchingMore, page]);
 
   useEffect(() => {
-    if (searchParams.get("newCase") === "true") {
+    if (canWrite && searchParams.get("newCase") === "true") {
       setShowCreateModal(true);
     }
-  }, [searchParams]);
+  }, [searchParams, canWrite]);
 
   const fetchTeamMembers = async () => {
     try {
@@ -348,13 +352,15 @@ export default function Cases() {
             {t("casesPage.subtitle")}
           </p>
         </div>
-        <button
-          onClick={() => setShowCreateModal(true)}
-          className="flex items-center gap-2 bg-primary text-primary-foreground px-4 py-2.5 rounded-xl hover:bg-primary/90 transition-colors shadow-sm font-medium"
-        >
-          <Plus className="h-4 w-4" />
-          <span>{t("casesPage.newCase")}</span>
-        </button>
+        {canWrite && (
+          <button
+            onClick={() => setShowCreateModal(true)}
+            className="flex items-center gap-2 bg-primary text-primary-foreground px-4 py-2.5 rounded-xl hover:bg-primary/90 transition-colors shadow-sm font-medium"
+          >
+            <Plus className="h-4 w-4" />
+            <span>{t("casesPage.newCase")}</span>
+          </button>
+        )}
       </div>
 
       {/* Content */}
@@ -385,17 +391,21 @@ export default function Cases() {
             <p className="font-semibold text-slate-700">
               {t("casesPage.noCasesYet")}
             </p>
-            <p className="text-sm text-slate-500 mt-1">
-              {t("casesPage.createFirstDesc")}
-            </p>
+            {canWrite && (
+              <p className="text-sm text-slate-500 mt-1">
+                {t("casesPage.createFirstDesc")}
+              </p>
+            )}
           </div>
-          <button
-            onClick={() => setShowCreateModal(true)}
-            className="flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground rounded-xl text-sm font-medium hover:bg-primary/90 transition-colors"
-          >
-            <Plus className="h-4 w-4" />
-            {t("casesPage.createFirstCase")}
-          </button>
+          {canWrite && (
+            <button
+              onClick={() => setShowCreateModal(true)}
+              className="flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground rounded-xl text-sm font-medium hover:bg-primary/90 transition-colors"
+            >
+              <Plus className="h-4 w-4" />
+              {t("casesPage.createFirstCase")}
+            </button>
+          )}
         </div>
       ) : (
         <div className="bg-white border border-slate-200 rounded-xl shadow-sm flex flex-col flex-1 min-h-0">
@@ -582,6 +592,8 @@ export default function Cases() {
             >
               {t("casesPage.viewDetails")}
             </button>
+            {canWrite && (<>
+            {canAccessClients && (
             <button
               className="w-full text-start px-3 py-2 text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
               onClick={() => {
@@ -592,6 +604,8 @@ export default function Cases() {
               <UserPlus className="h-3.5 w-3.5" />
               {t("casesPage.assignClient")}
             </button>
+            )}
+            {canAssignCases && (
             <button
               className="w-full text-start px-3 py-2 text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2"
               onClick={() => {
@@ -602,6 +616,7 @@ export default function Cases() {
               <UserPlus className="h-3.5 w-3.5" />
               {t("casesPage.assignLawyer", { defaultValue: "Assign Lawyer" })}
             </button>
+            )}
             <hr className="my-1 border-slate-100" />
             <button
               className="w-full text-start px-3 py-2 text-sm text-red-600 hover:bg-red-50"
@@ -619,6 +634,7 @@ export default function Cases() {
             >
               {t("casesPage.deleteCase")}
             </button>
+            </>)}
           </div>
         </div>
       )}
@@ -634,7 +650,7 @@ export default function Cases() {
             onVerified={(details) => {
               setFormData((prev) => ({
                 ...prev,
-                title: prev.title
+                title: prev.title || !details.name
                   ? prev.title
                   : t("casesPage.titleFromEntity", { name: details.name }),
                 description: prev.description
@@ -684,6 +700,7 @@ export default function Cases() {
               placeholder={t("casesPage.briefDescPlaceholder")}
             />
           </div>
+          {canAccessClients && (
           <div>
             <label
               htmlFor="create-case-client"
@@ -710,6 +727,7 @@ export default function Cases() {
               ))}
             </select>
           </div>
+          )}
           <div className="flex gap-3 pt-2">
             <button
               type="button"

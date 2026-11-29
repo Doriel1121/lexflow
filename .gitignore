@@ -126,6 +126,12 @@ Thumbs.db
 *.swn
 *~
 
+# Playwright end-to-end artifacts
+e2e/test-results/
+e2e/playwright-report/
+e2e/results/
+e2e/fixtures/generated/
+
 # Project specific
 backend/uploads/
 uploads/
@@ -135,3 +141,4 @@ ai-assistant/knowledge_graph.json
 
 # User requests
 *.md
+.k1/*

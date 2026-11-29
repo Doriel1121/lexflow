@@ -224,8 +224,23 @@ function AppRoutes() {
             />
           )}
 
-          <Route path="clients" element={tenant(<ClientsPage />)} />
-          <Route path="clients/new" element={tenant(<CreateClientPage />)} />
+          {/* Clients: the API serves them to everyone but viewers */}
+          <Route
+            path="clients"
+            element={tenant(
+              <RoleGuard allowed={["org_admin", "lawyer", "assistant"]} fallback="/">
+                <ClientsPage />
+              </RoleGuard>,
+            )}
+          />
+          <Route
+            path="clients/new"
+            element={tenant(
+              <RoleGuard allowed={["org_admin", "lawyer", "assistant"]} fallback="/">
+                <CreateClientPage />
+              </RoleGuard>,
+            )}
+          />
 
           <Route path="documents" element={tenant(<Documents />)} />
           <Route path="documents/:id" element={tenant(<DocumentViewer />)} />

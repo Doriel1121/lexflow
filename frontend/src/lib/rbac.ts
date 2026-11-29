@@ -53,7 +53,20 @@ export function isTenantUser(role: AppRole | string | null | undefined): boolean
   return ['org_admin', 'lawyer', 'assistant', 'viewer'].includes(r);
 }
 
+/** May create and change cases, documents, notes and deadlines (the API's TENANT_WRITE_ROLES). */
 export function hasWriteAccess(role: AppRole | string | null | undefined): boolean {
+  const r = normalizeRole(role as string);
+  return ['org_admin', 'lawyer', 'assistant'].includes(r);
+}
+
+/** May assign a case to a lawyer (the API's assign-lawyer endpoint: org admins and lawyers). */
+export function canAssignCases(role: AppRole | string | null | undefined): boolean {
+  const r = normalizeRole(role as string);
+  return ['org_admin', 'lawyer'].includes(r);
+}
+
+/** May see and manage the firm's clients (the API's CLIENT_ROLES: everyone but viewers). */
+export function canAccessClients(role: AppRole | string | null | undefined): boolean {
   const r = normalizeRole(role as string);
   return ['org_admin', 'lawyer', 'assistant'].includes(r);
 }
@@ -80,7 +93,7 @@ export const ROUTE_PERMISSIONS: RoutePermission[] = [
   { path: '/admin', allowedRoles: ['admin'], redirectTo: '/' },
 
   // ── Tenant users only (admin is BLOCKED from these) ──────────────────
-  { path: '/clients',   allowedRoles: ['org_admin', 'lawyer', 'assistant', 'viewer'], redirectTo: '/admin' },
+  { path: '/clients',   allowedRoles: ['org_admin', 'lawyer', 'assistant'], redirectTo: '/' },
   { path: '/cases',     allowedRoles: ['org_admin', 'lawyer', 'assistant', 'viewer'], redirectTo: '/admin' },
   { path: '/documents', allowedRoles: ['org_admin', 'lawyer', 'assistant', 'viewer'], redirectTo: '/admin' },
   { path: '/email',     allowedRoles: ['org_admin', 'lawyer', 'assistant', 'viewer'], redirectTo: '/admin' },
@@ -150,7 +163,7 @@ export const NAV_GROUPS: NavGroupDef[] = [
     items: [
       { labelKey: 'nav.dashboard',  path: '/',          icon: 'LayoutDashboard', allowedRoles: ['org_admin', 'lawyer', 'assistant', 'viewer'], end: true },
       { labelKey: 'nav.cases',      path: '/cases',     icon: 'Briefcase',       allowedRoles: ['org_admin', 'lawyer', 'assistant', 'viewer'] },
-      { labelKey: 'nav.clients',    path: '/clients',   icon: 'Building2',       allowedRoles: ['org_admin', 'lawyer', 'assistant', 'viewer'] },
+      { labelKey: 'nav.clients',    path: '/clients',   icon: 'Building2',       allowedRoles: ['org_admin', 'lawyer', 'assistant'] },
       { labelKey: 'nav.documents',  path: '/documents', icon: 'Files',           allowedRoles: ['org_admin', 'lawyer', 'assistant', 'viewer'] },
     ],
   },

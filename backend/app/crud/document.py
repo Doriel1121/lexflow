@@ -2,6 +2,7 @@ from typing import List, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
+from app.core.search_text import contains_pattern
 from app.db.models.document import Document as DBDocument
 from app.db.models.tag import Tag as DBTag
 from app.schemas.document import DocumentCreate, DocumentUpdate
@@ -138,8 +139,8 @@ class CRUDDocument:
 
         # Basic full-text search using ilike on content and filename
         search_query = search_query.filter(
-            (DBDocument.content.ilike(f"%{query_string}%")) |
-            (DBDocument.filename.ilike(f"%{query_string}%"))
+            (DBDocument.content.ilike(contains_pattern(query_string), escape="\\")) |
+            (DBDocument.filename.ilike(contains_pattern(query_string), escape="\\"))
         )
 
         if case_id:

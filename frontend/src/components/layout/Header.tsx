@@ -2,12 +2,14 @@ import React, { useState, useRef, useEffect } from "react";
 import { Search, Plus, LogOut, Settings, ChevronDown, Menu } from "lucide-react";
 import { NotificationDropdown } from "../Notifications/NotificationDropdown";
 import { useAuth } from "../../context/AuthContext";
+import { usePermissions } from "../../hooks/usePermissions";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { LanguageSwitcher } from "../LanguageSwitcher";
 
 export function Header({ onMenuClick }: { onMenuClick?: () => void }) {
   const { user, logout } = useAuth();
+  const { canWrite } = usePermissions();
   const navigate = useNavigate();
   const { t } = useTranslation();
   const [showUserMenu, setShowUserMenu] = useState(false);
@@ -89,15 +91,17 @@ export function Header({ onMenuClick }: { onMenuClick?: () => void }) {
 
       {/* Right actions */}
       <div className="flex items-center gap-2">
-        <button
-          type="button"
-          onClick={() => navigate("/cases?newCase=true")}
-          aria-label={t("header.newCase")}
-          className="flex shrink-0 items-center gap-1.5 whitespace-nowrap bg-slate-900 text-white px-2.5 sm:px-3.5 py-1.5 rounded-lg text-sm font-medium hover:bg-slate-800 transition-colors"
-        >
-          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-          <span className="hidden sm:inline">{t("header.newCase")}</span>
-        </button>
+        {canWrite && (
+          <button
+            type="button"
+            onClick={() => navigate("/cases?newCase=true")}
+            aria-label={t("header.newCase")}
+            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap bg-slate-900 text-white px-2.5 sm:px-3.5 py-1.5 rounded-lg text-sm font-medium hover:bg-slate-800 transition-colors"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">{t("header.newCase")}</span>
+          </button>
+        )}
 
         <NotificationDropdown />
         <LanguageSwitcher />

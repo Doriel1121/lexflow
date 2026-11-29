@@ -10,11 +10,15 @@ from app.db.models.user import User as DBUser, UserRole
 
 router = APIRouter()
 
+# Who works with the firm's clients: assistants (legal secretaries) handle intake and open
+# cases for clients, so they list, add and edit them too. Viewers do not get the client list.
+CLIENT_ROLES = [UserRole.ADMIN, UserRole.ORG_ADMIN, UserRole.LAWYER, UserRole.ASSISTANT]
+
 @router.post("/", response_model=ClientSchema, status_code=status.HTTP_201_CREATED)
 async def create_client(
     client_in: ClientCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: DBUser = Depends(RoleChecker([UserRole.ADMIN, UserRole.ORG_ADMIN, UserRole.LAWYER])),
+    current_user: DBUser = Depends(RoleChecker(CLIENT_ROLES)),
 ):
     """
     Create a new client.
@@ -31,7 +35,7 @@ async def read_clients(
     skip: int = 0,
     limit: int = 100,
     db: AsyncSession = Depends(get_db),
-    current_user: DBUser = Depends(RoleChecker([UserRole.ADMIN, UserRole.ORG_ADMIN, UserRole.LAWYER])),
+    current_user: DBUser = Depends(RoleChecker(CLIENT_ROLES)),
 ):
     """
     Retrieve clients.
@@ -47,7 +51,7 @@ async def read_clients(
 async def read_client(
     client_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: DBUser = Depends(RoleChecker([UserRole.ADMIN, UserRole.ORG_ADMIN, UserRole.LAWYER])),
+    current_user: DBUser = Depends(RoleChecker(CLIENT_ROLES)),
 ):
     """
     Get a specific client by ID.
@@ -67,7 +71,7 @@ async def update_client(
     client_id: int,
     client_in: ClientUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: DBUser = Depends(RoleChecker([UserRole.ADMIN, UserRole.ORG_ADMIN, UserRole.LAWYER])),
+    current_user: DBUser = Depends(RoleChecker(CLIENT_ROLES)),
 ):
     """
     Update a client.
